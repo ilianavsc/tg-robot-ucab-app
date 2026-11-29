@@ -46,6 +46,9 @@ class HistorialDatos extends ChangeNotifier {
   final List<LecturaHistorial> _lecturas = <LecturaHistorial>[];
   Estado? _ultimo;
 
+  /// Número de paquete de la última lectura registrada.
+  int? _ultimoNumero;
+
   /// Lecturas de la más reciente a la más antigua.
   List<LecturaHistorial> get lecturas =>
       List<LecturaHistorial>.unmodifiable(_lecturas.reversed);
@@ -56,13 +59,22 @@ class HistorialDatos extends ChangeNotifier {
     final Estado? e = _servicio.ultimoEstado;
     if (e == null || identical(e, _ultimo)) return;
     _ultimo = e;
-    // Estado base en cero (al detener la Demo): no es una lectura real.
-    if (e.numero == 0 && e.t == 0) return;
+    // Estado base en cero (al detener la Demo): no es una lectura real, y la
+    // siguiente sesión empieza de nuevo la numeración.
+    if (e.numero == 0 && e.t == 0) {
+      _ultimoNumero = null;
+      return;
+    }
+    // Solo paquetes nuevos: la Demo refresca el estado cada 250 ms pero su
+    // número de paquete cambia cada 2 s; esos refrescos no son muestras
+    // nuevas y no se duplican en el historial.
+    if (e.numero == _ultimoNumero) return;
     registrar(e, _servicio.ultimoUltrasonido);
   }
 
   /// Agrega una lectura (también lo usa la escucha de `MqttService`).
   void registrar(Estado e, Ultrasonido? u, {DateTime? hora}) {
+    _ultimoNumero = e.numero;
     _lecturas.add(
       LecturaHistorial(
         hora: hora ?? DateTime.now(),

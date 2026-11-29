@@ -192,7 +192,13 @@ class _TarjetaRecorridoState extends State<_TarjetaRecorrido> {
     if (widget.servicio.conectado) {
       enviarOrden(context, widget.servicio, 'auto');
     } else {
-      widget.servicio.iniciarRecorridoCircuito(longitudM: largo);
+      // Respeta la geometría de la pista activa: lineal (Pista C, sin vuelta
+      // a 0 m) o circuito cerrado.
+      widget.servicio.iniciarRecorridoCircuito(
+        longitudM: largo,
+        lineal: widget.pista?.esLineal,
+        puntosControlM: widget.pista?.metricas?.puntosControlM,
+      );
     }
   }
 

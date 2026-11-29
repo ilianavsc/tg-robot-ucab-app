@@ -237,11 +237,13 @@ void main() {
         expect(e.servicio.simulando, isTrue);
         expect(e.servicio.pista!.modoVueltaCompleta, isTrue);
         expect(e.servicio.pista!.vueltaEnCurso, isTrue);
-        // Al completar la vuelta simulada vuelve al inicio y se detiene
+        // Pista C es lineal: al completar el recorrido se detiene en la META
+        // (6,0 m), sin volver a 0 m.
         e.servicio.pista!.avanzar(40);
         await t.pump(const Duration(milliseconds: 200));
         expect(e.servicio.pista!.vueltaCompletada, isTrue);
-        expect(e.servicio.pista!.posicionM, closeTo(0.0, 0.05));
+        expect(e.servicio.pista!.lineal, isTrue);
+        expect(e.servicio.pista!.posicionM, closeTo(6.0, 0.05));
         expect(t.takeException(), isNull);
         await _cerrar(t, e);
       },

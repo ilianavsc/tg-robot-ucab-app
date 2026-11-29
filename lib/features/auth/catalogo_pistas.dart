@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../../core/demo/simulacion_pista.dart' show SimulacionPista;
 import '../../core/pistas/trazado_pista.dart';
 import 'sesion_local.dart';
 
@@ -327,13 +328,15 @@ class PistaLocal {
 const String idPistaDemo = 'C';
 
 /// Largo de la **Pista C** de la Demo (m): lineal, 2 segmentos de 3,0 m.
-const double largoPistaCM = 6.0;
+/// Es el mismo que usa el simulador lineal ([SimulacionPista.largoDemoLinealM]).
+const double largoPistaCM = SimulacionPista.largoDemoLinealM;
 
 /// **Pista C** · pista lineal de la Demo con **2 segmentos**
 /// (`Inicio → PC1` y `PC1 → PC2 / META`), ya configurada.
 PistaLocal pistaDemoC() {
-  const double mitad = largoPistaCM / 2;
-  return const PistaLocal(
+  // PC1 = 3,0 m y PC2 / META = 6,0 m, idénticos a la simulación lineal.
+  final double mitad = SimulacionPista.puntosDemoLinealM.first;
+  return PistaLocal(
     id: idPistaDemo,
     nombre: 'Pista C · Lineal demo',
     longitudM: largoPistaCM,
@@ -342,7 +345,7 @@ PistaLocal pistaDemoC() {
     estado: EstadoPista.configurada,
     metricas: MetricasPista(
       largoM: largoPistaCM,
-      puntosControlM: <double>[mitad, largoPistaCM],
+      puntosControlM: SimulacionPista.puntosDemoLinealM,
       segmentosValidados: <bool>[true, true],
       lecturasPorSegmento: <int>[3, 3],
       giroTotalGrados: 0,

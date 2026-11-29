@@ -65,18 +65,43 @@ class EventoSim {
 ///
 /// Lo que NO modela, porque el robot no lo tiene: LiDAR, brújula/rumbo ni
 /// localización absoluta. La posición sobre el mapa es la odometría simulada.
+///
+/// Con [lineal] en `true` modela una **pista lineal abierta** (p. ej. la
+/// Pista C de la Demo): la posición va de 0 a [longitudM] sin módulo, la meta
+/// está al final y el robot **no** salta de vuelta a 0 m al llegar.
 class SimulacionPista {
-  /// Simulación sobre un circuito de [longitudM] metros (por defecto la pista
-  /// canónica de 9,0 m; la Pista A mide 8,05 m).
-  SimulacionPista({this.longitudM = largoCanonicoM})
-    : posiciones = posicionesPara(longitudM) {
+  /// Simulación sobre una pista de [longitudM] metros (por defecto el circuito
+  /// canónico de 9,0 m; la Pista A mide 8,05 m).
+  ///
+  /// [lineal] usa el modelo abierto; sus estaciones salen de [puntosControlM]
+  /// (por defecto PC equidistantes de 2 segmentos: `L/2` y `L`).
+  SimulacionPista({
+    this.longitudM = largoCanonicoM,
+    this.lineal = false,
+    List<double>? puntosControlM,
+  }) : posiciones = lineal
+           ? posicionesLinealesPara(longitudM, puntosControlM)
+           : posicionesPara(longitudM) {
     _tramoTotal = distanciaAlDestino;
   }
 
   // --------------------------------------------------------- constantes
 
-  /// Longitud del circuito simulado (m).
+  /// Largo de la pista lineal de la Demo (**Pista C**, m).
+  static const double largoDemoLinealM = 6.0;
+
+  /// Puntos de control de la Pista C: PC1 a 3,0 m y PC2 / META a 6,0 m.
+  static const List<double> puntosDemoLinealM = <double>[3.0, 6.0];
+
+  /// `true` si [largoM] es el de la pista lineal de la Demo.
+  static bool esLargoDemoLineal(double largoM) =>
+      (largoM - largoDemoLinealM).abs() < 1e-6;
+
+  /// Longitud de la pista simulada (m).
   final double longitudM;
+
+  /// `true` para una pista lineal abierta (sin vuelta a 0 m).
+  final bool lineal;
 
   /// Posición de cada nodo sobre el circuito (m desde la base, en el sentido
   /// de marcha).
@@ -91,6 +116,26 @@ class SimulacionPista {
       DestinoPista.cuartoComponentes: 0.0,
       DestinoPista.puntoControl: pc[0],
       DestinoPista.laboratorio1: pc[2],
+    };
+  }
+
+  /// Estaciones de una pista **lineal** de [largoM] metros: Cuarto en 0 m,
+  /// Punto de Control en el primer PC y Laboratorio 1 en la META (último PC).
+  /// Para la Pista C (6,0 m): 0,0 / 3,0 / 6,0 m.
+  static Map<DestinoPista, double> posicionesLinealesPara(
+    double largoM, [
+    List<double>? puntosControlM,
+  ]) {
+    final List<double> pc =
+        (puntosControlM != null && puntosControlM.length >= 2)
+        ? puntosControlM
+        : (esLargoDemoLineal(largoM)
+              ? puntosDemoLinealM
+              : <double>[largoM / 2, largoM]);
+    return <DestinoPista, double>{
+      DestinoPista.cuartoComponentes: 0.0,
+      DestinoPista.puntoControl: pc.first.clamp(0.0, largoM),
+      DestinoPista.laboratorio1: pc.last.clamp(0.0, largoM),
     };
   }
 
@@ -171,8 +216,10 @@ class SimulacionPista {
           .round()
           .clamp(0, 100);
 
-  /// Posición sobre el circuito (m, 0 ≤ s < [longitudM]).
-  double get posicionM => _mod(_odo, longitudM);
+  /// Posición sobre la pista (m). Circuito: `0 ≤ s < L` (con vuelta).
+  /// Lineal: `0 ≤ s ≤ L`, sin vuelta a 0 m.
+  double get posicionM =>
+      lineal ? _odo.clamp(0.0, longitudM) : _mod(_odo, longitudM);
 
   /// Posición como fracción del circuito (0 = base).
   double get fraccion => posicionM / longitudM;
@@ -197,6 +244,7 @@ class SimulacionPista {
   double? get obstaculoFraccion {
     final double? o = _obsOdo;
     if (o == null) return null;
+    if (lineal) return (o / longitudM).clamp(0.0, 1.0);
     return _mod(o, longitudM) / longitudM;
   }
 
@@ -210,10 +258,19 @@ class SimulacionPista {
   bool get frenteBloqueado => _bloqueado;
 
   /// Distancia que falta hasta el destino siguiendo el sentido de marcha (m).
+  ///
+  /// En una pista lineal es la distancia directa (sin módulo): el destino
+  /// puede quedar detrás y el robot retrocede hacia él.
   double get distanciaAlDestino {
+    if (lineal) return (posiciones[_destino]! - posicionM).abs();
     final double d = _mod(posiciones[_destino]! - posicionM, longitudM);
     return d > longitudM - 0.05 ? 0 : d;
   }
+
+  /// Sentido de marcha hacia el destino: `+1` adelante, `-1` atrás (solo en
+  /// pista lineal; en circuito siempre adelante).
+  double get _sentidoDestino =>
+      lineal && posiciones[_destino]! < posicionM ? -1.0 : 1.0;
 
   /// Inicio del tramo actual como fracción del circuito: lo que queda entre
   /// este punto y el robot es el tramo ya recorrido (se atenúa en el mapa).
@@ -346,7 +403,9 @@ class SimulacionPista {
     _inicioTramoM = 0;
     _tramoTotal = longitudM;
     _registrar(
-      'Recorrido iniciado · circuito cerrado (${longitudM.toStringAsFixed(2)} m)',
+      lineal
+          ? 'Recorrido iniciado · pista lineal (${longitudM.toStringAsFixed(2)} m)'
+          : 'Recorrido iniciado · circuito cerrado (${longitudM.toStringAsFixed(2)} m)',
     );
   }
 
@@ -381,7 +440,10 @@ class SimulacionPista {
     double objDer;
     if (_autonomo) {
       _gestionarDestino(dt);
-      double vObj = _enDestino ? 0 : _velocidadHaciaDestino();
+      double vObj = _enDestino
+          ? 0
+          : _velocidadHaciaDestino() *
+                (_modoVueltaCompleta ? 1.0 : _sentidoDestino);
       final double d = frenteCm;
       if (d < CentroAlertas.umbralAvisoCm) {
         // Zona de aviso del demo: reduce con la distancia (mínimo 25 %).
@@ -423,9 +485,25 @@ class SimulacionPista {
     _vDer = _acercar(_vDer, objDer, dt, bloqueo && objDer <= 0);
     _v = (_vIzq + _vDer) / 2;
     _odo += _v * dt;
+    if (lineal) {
+      // Pista abierta: topes físicos en el inicio y en la META.
+      if (_odo > longitudM) {
+        _odo = longitudM;
+        if (_v > 0) _parar();
+      } else if (_odo < 0) {
+        _odo = 0;
+        if (_v < 0) _parar();
+      }
+    }
 
     // ---- lazo PD de línea (solo en marcha autónoma)
     _lazoLinea(dt);
+  }
+
+  void _parar() {
+    _v = 0;
+    _vIzq = 0;
+    _vDer = 0;
   }
 
   double _acercar(double v, double obj, double dt, bool paroSeco) {
@@ -456,11 +534,18 @@ class SimulacionPista {
         _vIzq = 0;
         _vDer = 0;
         _odo = _odoInicioVuelta + longitudM;
-        _registrar('Recorrido completado · regreso al inicio');
+        _registrar(
+          lineal
+              ? 'Recorrido completado · META alcanzada'
+              : 'Recorrido completado · regreso al inicio',
+        );
       }
       return;
     }
     if (_enDestino) {
+      // Pista lineal: la META es el final; el robot se queda allí (sin vuelta
+      // a 0 m) hasta que se elija otro destino.
+      if (lineal && _destino == DestinoPista.laboratorio1) return;
       _esperaDestino -= dt;
       if (_esperaDestino <= 0) {
         // Demo continuo: tras esperar, pasa a la siguiente estación.
@@ -486,7 +571,8 @@ class SimulacionPista {
     if (o == null) {
       final bool enMarcha = _autonomo && !_enDestino && _v > 0.2;
       if (enMarcha) _tSinObstaculo += dt;
-      if (_tSinObstaculo >= intervaloObstaculoS && enMarcha) {
+      final bool cabe = !lineal || _odo + apareceACm / 100 <= longitudM;
+      if (_tSinObstaculo >= intervaloObstaculoS && enMarcha && cabe) {
         _obsOdo = _odo + apareceACm / 100;
         _obsSeRetira = false;
         _tBloqueado = 0;

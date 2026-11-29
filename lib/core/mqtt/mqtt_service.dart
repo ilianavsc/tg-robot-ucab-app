@@ -81,7 +81,12 @@ class MqttService extends ChangeNotifier {
   final String topicoSensoresInercial;
 
   /// Controlador ortogonal de Capa 3 (Rutas + Pedidos + MPU-6050).
-  final Capa3OperacionalController capa3 = Capa3OperacionalController();
+  Capa3OperacionalController _capa3 = Capa3OperacionalController();
+
+  /// Controlador de la **Capa 3 Operacional**. Se reemplaza por uno limpio al
+  /// iniciar la Demo para que no sobreviva ruta, pedido ni alerta de una
+  /// sesión conectada anterior.
+  Capa3OperacionalController get capa3 => _capa3;
 
   /// Centro de Alertas (P11): alertas activas y registro reciente.
   final CentroAlertas centroAlertas = CentroAlertas();
@@ -133,7 +138,13 @@ class MqttService extends ChangeNotifier {
   String? _ultimoError;
 
   final Map<String, _OrdenEnviada> _ordenes = <String, _OrdenEnviada>{};
-  Timer? _temporizadorAck;
+  /// Timeout de ACK **por orden** (id → timer): órdenes consecutivas no se
+  /// cancelan entre sí; cada una espera su confirmación o expira sola.
+  final Map<String, Timer> _temporizadoresAck = <String, Timer>{};
+
+  /// Generación de la suscripción MQTT: cada conexión/desconexión la cambia y
+  /// los callbacks de una generación anterior se descartan.
+  int _generacionSuscripcion = 0;
   OrdenAck? _ultimoAck;
   String? _ultimaOrdenId;
   String? _ultimoComando;
@@ -242,6 +253,9 @@ class MqttService extends ChangeNotifier {
     return 'esperando ACK';
   }
 
+  /// Órdenes que siguen esperando su ACK (con su timeout en curso).
+  int get acksPendientes => _temporizadoresAck.length;
+
   /// `true` si se pueden enviar órdenes (conectado al broker o en Modo Demo).
   bool get puedeEnviarOrdenes => _simulando || conectado;
 
@@ -279,8 +293,15 @@ class MqttService extends ChangeNotifier {
       // El stream `updates` se crea dentro de connect(): hay que escucharlo
       // aquí y no en el constructor, donde todavía es null. En cada conexión
       // el gestor de suscripciones es nuevo, así que se cancela el anterior.
-      _suscripcion?.cancel();
-      _suscripcion = cliente.updates!.listen(_procesarMensajes);
+      _cancelarSuscripcion();
+      final int generacion = _generacionSuscripcion;
+      _suscripcion = cliente.updates!.listen(
+        (List<MqttReceivedMessage<MqttMessage>> eventos) {
+          // Descarta mensajes encolados de una conexión ya cerrada.
+          if (_descartado || generacion != _generacionSuscripcion) return;
+          _procesarMensajes(eventos);
+        },
+      );
       _esperaActual = _esperaMinima;
       _intentosEnBroker = 0;
       _ultimoError = null;
@@ -291,18 +312,67 @@ class MqttService extends ChangeNotifier {
   }
 
   /// Cierra la conexión y desactiva los reintentos hasta el próximo [conectar].
+  ///
+  /// Cancela de inmediato la suscripción (un mensaje encolado no se procesa
+  /// después, p. ej. ya dentro de la Demo) y resuelve las órdenes que esperaban
+  /// ACK como **resultado desconocido**, para que la UI no quede colgada.
   void desconectar() {
     _desconexionManual = true;
     _temporizadorReintento?.cancel();
-    _temporizadorAck?.cancel();
-    _temporizadorAck = null;
+    _cancelarSuscripcion();
     _esperaActual = _esperaMinima;
     try {
       _cliente?.disconnect();
     } catch (_) {
       // cerrar una conexión ya cerrada no es un fallo
     }
+    final bool resueltas = _resolverPendientesComoDesconocidas(
+      'Desconectado antes del ACK',
+    );
+    final EstadoConexion previa = _conexion;
     _cambiarConexion(EstadoConexion.desconectado);
+    if (resueltas && previa == EstadoConexion.desconectado && !_descartado) {
+      notifyListeners();
+    }
+  }
+
+  /// Cancela la suscripción MQTT y invalida sus callbacks pendientes.
+  void _cancelarSuscripcion() {
+    _generacionSuscripcion++;
+    _suscripcion?.cancel();
+    _suscripcion = null;
+  }
+
+  /// Marca como expiradas (resultado desconocido) todas las órdenes sin ACK y
+  /// cancela sus timeouts. Devuelve `true` si había alguna pendiente.
+  bool _resolverPendientesComoDesconocidas(String motivo) {
+    _cancelarTemporizadoresAck();
+    String? comando;
+    for (final _OrdenEnviada o in _ordenes.values) {
+      if (o.confirmada == null && !o.expirada) {
+        o.expirada = true;
+        comando = o.comando;
+      }
+    }
+    if (comando == null) return false;
+    _ultimoError = '$motivo de "$comando": resultado desconocido.';
+    return true;
+  }
+
+  void _cancelarTemporizadoresAck() {
+    for (final Timer t in _temporizadoresAck.values) {
+      t.cancel();
+    }
+    _temporizadoresAck.clear();
+  }
+
+  /// Olvida todas las órdenes y ACK (Demo nueva o fin de la Demo).
+  void _limpiarOrdenes() {
+    _cancelarTemporizadoresAck();
+    _ordenes.clear();
+    _ultimoAck = null;
+    _ultimaOrdenId = null;
+    _ultimoComando = null;
   }
 
   /// Publica una orden en [topicoOrdenes] con QoS 1, como JSON compacto
@@ -638,8 +708,7 @@ class MqttService extends ChangeNotifier {
     }
     _temporizadorReintento?.cancel();
     _cliente = null;
-    _suscripcion?.cancel();
-    _suscripcion = null;
+    _cancelarSuscripcion();
     _indiceBroker = indice;
     _intentosEnBroker = 0;
     _esperaActual = _esperaMinima;
@@ -700,26 +769,45 @@ class MqttService extends ChangeNotifier {
   ///
   /// Es idempotente: si ya estaba activo, lo reinicia desde el primer perfil.
   /// [longitudM] es el largo de la pista activa (canónica: 9,0 m).
-  void iniciarSimulacion({double longitudM = largoCanonicoM}) {
+  ///
+  /// [lineal] y [puntosControlM] eligen el modelo de pista: lineal (sin
+  /// vuelta a 0 m, p. ej. la Pista C de 6,0 m con PC1 3,0 / PC2 6,0 m) o
+  /// circuito cerrado. Si [lineal] es `null`, se usa el modelo lineal solo para
+  /// el largo de la pista de la Demo ([SimulacionPista.largoDemoLinealM]).
+  void iniciarSimulacion({
+    double longitudM = largoCanonicoM,
+    bool? lineal,
+    List<double>? puntosControlM,
+  }) {
     if (_descartado) return;
     detenerSimulacion();  // limpia temporizador previo
-    desconectar();        // apaga MQTT y desactiva los reintentos
+    desconectar();        // apaga MQTT, la suscripción y los reintentos
+    // Sesión nueva y aislada: ni órdenes/ACK ni Capa 3 de una sesión
+    // conectada anterior sobreviven en la Demo.
+    _limpiarOrdenes();
+    _ultimoError = null;
+    _capa3 = Capa3OperacionalController();
+    _ultimoTopicoCapa3 = null;
+    _ultimoPayloadCapa3 = null;
     analitica.reiniciar();       // sesión nueva: las métricas empiezan en 0
     centroAlertas.reiniciar();
     _simulando = true;
-    _pista = SimulacionPista(longitudM: longitudM);
+    final bool esLineal =
+        lineal ?? SimulacionPista.esLargoDemoLineal(longitudM);
+    _pista = SimulacionPista(
+      longitudM: longitudM,
+      lineal: esLineal,
+      puntosControlM: puntosControlM,
+    );
+    // Estado inicial explícito de la Demo: ruta lineal aprendida con Parada 1,
+    // lista para pedidos y cancelación segura sin bloquear el control manual.
     capa3.setLargoM(longitudM);
-    if (capa3.estadoRuta == EstadoRutaOperacional.sinRuta) {
-      // Modo Demo arranca en ruta cerrada sin parada o lista para operar;
-      // se deja la ruta canónica aprendida con Parada 1 para habilitar pedidos
-      // y cancelación segura de inmediato sin bloquear el control manual.
-      capa3.setTipoRuta(TipoRutaOperacional.lineal);
-      capa3.configurarParada('PC3 / Estación 1');
-      capa3.iniciarEscaneo();
-      capa3.completarPasadaIda();
-      capa3.confirmarReposicionamiento();
-      capa3.completarPasadaRetorno();
-    }
+    capa3.setTipoRuta(TipoRutaOperacional.lineal);
+    capa3.configurarParada('PC3 / Estación 1');
+    capa3.iniciarEscaneo();
+    capa3.completarPasadaIda();
+    capa3.confirmarReposicionamiento();
+    capa3.completarPasadaRetorno();
     _ticksDemo = 0;
     _publicadosDemo = 0;
     _ordenesDemo = 0;
@@ -732,10 +820,23 @@ class MqttService extends ChangeNotifier {
   /// Inicia un recorrido completo en circuito cerrado (vuelta completa y
   /// regreso al inicio). Si no había simulación activa, la arranca sobre la
   /// pista de [longitudM] metros.
-  void iniciarRecorridoCircuito({double longitudM = largoCanonicoM}) {
+  void iniciarRecorridoCircuito({
+    double longitudM = largoCanonicoM,
+    bool? lineal,
+    List<double>? puntosControlM,
+  }) {
     if (_descartado) return;
-    if (!_simulando || _pista == null || (_pista!.longitudM - longitudM).abs() > 0.01) {
-      iniciarSimulacion(longitudM: longitudM);
+    final bool esLineal =
+        lineal ?? SimulacionPista.esLargoDemoLineal(longitudM);
+    if (!_simulando ||
+        _pista == null ||
+        (_pista!.longitudM - longitudM).abs() > 0.01 ||
+        _pista!.lineal != esLineal) {
+      iniciarSimulacion(
+        longitudM: longitudM,
+        lineal: esLineal,
+        puntosControlM: puntosControlM,
+      );
     }
     _pista?.iniciarVueltaCompleta();
     _actualizarDemo(0);
@@ -781,14 +882,8 @@ class MqttService extends ChangeNotifier {
       // P11/P12: la sesión simulada termina con todo en cero.
       analitica.reiniciar();
       centroAlertas.reiniciar();
-      if (_ultimoAck?.simulada ?? false) {
-        _temporizadorAck?.cancel();
-        _temporizadorAck = null;
-        _ultimoAck = null;
-        _ultimaOrdenId = null;
-        _ultimoComando = null;
-        _ordenes.clear();
-      }
+      // Las órdenes de la Demo no se arrastran a la sesión siguiente.
+      _limpiarOrdenes();
       if (!_descartado) notifyListeners();
     }
   }
@@ -797,14 +892,13 @@ class MqttService extends ChangeNotifier {
   void dispose() {
     _descartado = true;
     _temporizadorDemo?.cancel();
-    _temporizadorAck?.cancel();
-    _temporizadorAck = null;
+    _cancelarTemporizadoresAck();
     for (final Timer t in _timersAckDemo) {
       t.cancel();
     }
     _timersAckDemo.clear();
     _temporizadorReintento?.cancel();
-    _suscripcion?.cancel();
+    _cancelarSuscripcion();
     try {
       _cliente?.disconnect();
     } catch (_) {
@@ -865,8 +959,7 @@ class MqttService extends ChangeNotifier {
 
   /// Descarta el cliente actual y avanza al siguiente broker de la lista.
   void _reemplazarCliente() {
-    _suscripcion?.cancel();
-    _suscripcion = null;
+    _cancelarSuscripcion();
     _cliente = null;
     _indiceBroker = (_indiceBroker + 1) % brokers.length;
     _intentosEnBroker = 0;
@@ -934,15 +1027,18 @@ class MqttService extends ChangeNotifier {
   }
 
   void _guardarOrden(String id, String comando) {
-    _temporizadorAck?.cancel();
     _ordenes[id] = _OrdenEnviada(comando: comando, envio: DateTime.now());
     while (_ordenes.length > _maxOrdenesGuardadas) {
-      _ordenes.remove(_ordenes.keys.first);
+      final String viejo = _ordenes.keys.first;
+      _ordenes.remove(viejo);
+      _temporizadoresAck.remove(viejo)?.cancel();
     }
     _ultimaOrdenId = id;
     _ultimoComando = comando;
     _ultimoError = null;
-    _temporizadorAck = Timer(
+    // Timeout propio de esta orden: no cancela el de las anteriores.
+    _temporizadoresAck[id]?.cancel();
+    _temporizadoresAck[id] = Timer(
       const Duration(milliseconds: RobotMqttContract.ackTimeoutMs),
       () => _expirarAck(id),
     );
@@ -950,7 +1046,7 @@ class MqttService extends ChangeNotifier {
   }
 
   void _expirarAck(String id) {
-    _temporizadorAck = null;
+    _temporizadoresAck.remove(id);
     if (_descartado) return;
     final orden = _ordenes[id];
     if (orden == null || orden.confirmada != null || orden.expirada) return;
@@ -976,10 +1072,7 @@ class MqttService extends ChangeNotifier {
         orden.confirmada = ahora;
         orden.expirada = false;
       }
-      if (idAck != null && idAck == _ultimaOrdenId) {
-        _temporizadorAck?.cancel();
-        _temporizadorAck = null;
-      }
+      if (idAck != null) _temporizadoresAck.remove(idAck)?.cancel();
       _ultimoAck = OrdenAck.fromJson(
         mapa,
         llegada: ahora,
@@ -1002,10 +1095,7 @@ class MqttService extends ChangeNotifier {
     final ahora = DateTime.now();
     orden.confirmada = ahora;
     orden.expirada = false;
-    if (id == _ultimaOrdenId) {
-      _temporizadorAck?.cancel();
-      _temporizadorAck = null;
-    }
+    _temporizadoresAck.remove(id)?.cancel();
     _ultimoAck = OrdenAck(
       id: id,
       llegada: ahora,
