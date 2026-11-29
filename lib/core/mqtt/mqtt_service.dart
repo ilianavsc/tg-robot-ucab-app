@@ -10,6 +10,7 @@ import '../alertas/centro_alertas.dart';
 import '../analitica/analitica_sesion.dart';
 import '../config/brokers.dart';
 import '../contracts/generated/robot_contract.dart';
+import '../demo/pedidos_demo.dart';
 import '../demo/simulacion_pista.dart';
 import '../models/estado.dart';
 import '../models/orden_ack.dart';
@@ -124,6 +125,10 @@ class MqttService extends ChangeNotifier {
   int _ordenesDemo = 0;
   int _tDemo = 0;
   bool _simulando = false;
+
+  // Pedido simulado de la Demo (Usuario ↔ Admin). Nunca se publica en MQTT.
+  PedidoDemo? _pedidoDemo;
+  int _contadorPedidosDemo = 0;
 
   int _indiceBroker = 0;
   int _intentosEnBroker = 0;
@@ -785,6 +790,7 @@ class MqttService extends ChangeNotifier {
     // Sesión nueva y aislada: ni órdenes/ACK ni Capa 3 de una sesión
     // conectada anterior sobreviven en la Demo.
     _limpiarOrdenes();
+    _limpiarPedidosDemo();
     _ultimoError = null;
     _capa3 = Capa3OperacionalController();
     _ultimoTopicoCapa3 = null;
@@ -882,8 +888,9 @@ class MqttService extends ChangeNotifier {
       // P11/P12: la sesión simulada termina con todo en cero.
       analitica.reiniciar();
       centroAlertas.reiniciar();
-      // Las órdenes de la Demo no se arrastran a la sesión siguiente.
+      // Las órdenes y pedidos de la Demo no se arrastran a la sesión siguiente.
       _limpiarOrdenes();
+      _limpiarPedidosDemo();
       if (!_descartado) notifyListeners();
     }
   }
@@ -1109,6 +1116,129 @@ class MqttService extends ChangeNotifier {
     notifyListeners();
   }
 
+  // ------------------------------------------- Pedidos simulados (Demo)
+
+  /// Pedido simulado de la Demo (`null` si no hay o fuera de la Demo).
+  PedidoDemo? get pedidoDemo => _pedidoDemo;
+
+  /// `true` si la Demo tiene una solicitud esperando la aprobación del Admin.
+  bool get pedidoDemoPendiente =>
+      _pedidoDemo?.estado == EstadoPedidoDemo.pendienteAprobacion;
+
+  /// `true` si se puede crear una solicitud nueva (Demo activa y sin pedido en
+  /// curso: el anterior está entregado o rechazado).
+  bool get puedeSolicitarPedidoDemo =>
+      _simulando && !(_pedidoDemo?.estado.activo ?? false);
+
+  /// **User (Demo):** crea una solicitud simulada. Queda **Pendiente de
+  /// aprobación** hasta que el Admin la atienda. No toca MQTT.
+  bool solicitarPedidoDemo({
+    String componente = 'Kit de laboratorio',
+    DestinoPista destino = DestinoPista.laboratorio1,
+    String solicitante = 'User (Demo)',
+  }) {
+    if (_descartado || !puedeSolicitarPedidoDemo) return false;
+    // Un pedido entregado anterior se cierra en Capa 3 antes de empezar otro.
+    if (capa3.estadoPedido == EstadoPedidoOperacional.entregado) {
+      capa3.cerrarEntregaPedido();
+    }
+    _pedidoDemo = PedidoDemo(
+      numero: ++_contadorPedidosDemo,
+      componente: componente,
+      destino: destino,
+      solicitante: solicitante,
+      estado: EstadoPedidoDemo.pendienteAprobacion,
+    );
+    notifyListeners();
+    return true;
+  }
+
+  /// **Admin (Demo):** aprueba la solicitud pendiente y la despacha: pasa a
+  /// **En camino**, registra el pedido en Capa 3 (SOLICITADO → EN_TRANSITO) y el
+  /// robot sale por la pista hacia el destino. Devuelve `null` si se aplicó o
+  /// el motivo si no (p. ej. ruta bloqueada por una alerta de seguridad).
+  String? aprobarPedidoDemo() {
+    final PedidoDemo? pedido = _pedidoDemo;
+    final SimulacionPista? p = _pista;
+    if (_descartado || !_simulando || p == null) return 'Demo inactiva';
+    if (pedido == null ||
+        pedido.estado != EstadoPedidoDemo.pendienteAprobacion) {
+      return 'No hay solicitud pendiente';
+    }
+    // Solo el modelo local de Capa 3: en la Demo no se publica nada.
+    final ResultadoCapa3 r = capa3.solicitarPedido(
+      paradaId: pedido.destino.nombre,
+      componente: pedido.componente,
+      requestId: 'demo-${pedido.numero}',
+    );
+    if (!r.ok || !capa3.despacharPedido().ok) {
+      if (r.ok) capa3.cancelarPedidoSeguro();
+      notifyListeners();
+      return 'La ruta no está operativa (revisa las alertas de seguridad)';
+    }
+    p.iniciarEntrega(pedido.destino);
+    _pedidoDemo = pedido.conEstado(EstadoPedidoDemo.enCamino);
+    _actualizarDemo(0);
+    return null;
+  }
+
+  /// **Admin (Demo):** rechaza la solicitud pendiente y libera el flujo.
+  bool rechazarPedidoDemo() {
+    final PedidoDemo? pedido = _pedidoDemo;
+    if (_descartado ||
+        pedido == null ||
+        pedido.estado != EstadoPedidoDemo.pendienteAprobacion) {
+      return false;
+    }
+    _pedidoDemo = pedido.conEstado(EstadoPedidoDemo.rechazado);
+    notifyListeners();
+    return true;
+  }
+
+  /// Descarta el pedido terminado (entregado o rechazado) para empezar otro.
+  bool descartarPedidoDemo() {
+    final PedidoDemo? pedido = _pedidoDemo;
+    if (_descartado || pedido == null || pedido.estado.activo) return false;
+    if (capa3.estadoPedido == EstadoPedidoOperacional.entregado) {
+      capa3.cerrarEntregaPedido();
+    }
+    _pedidoDemo = null;
+    notifyListeners();
+    return true;
+  }
+
+  /// Reinicia la Demo limpiamente (misma pista, sin pedidos ni órdenes).
+  void reiniciarDemo() {
+    final SimulacionPista? p = _pista;
+    if (_descartado || !_simulando || p == null) return;
+    iniciarSimulacion(longitudM: p.longitudM, lineal: p.lineal);
+  }
+
+  /// Marca **Entregado** cuando el robot llega al destino del pedido en curso.
+  void _revisarEntregaDemo(SimulacionPista p) {
+    final PedidoDemo? pedido = _pedidoDemo;
+    if (pedido == null || pedido.estado != EstadoPedidoDemo.enCamino) return;
+    if (capa3.estadoPedido != EstadoPedidoOperacional.enTransito) {
+      // La Capa 3 sacó el pedido de tránsito (alerta MPU-6050 → cancelación
+      // segura): el pedido de la Demo no queda colgado "En camino".
+      if (capa3.estadoPedido == EstadoPedidoOperacional.cancelacionSegura) {
+        capa3.confirmarDetencionCancelacion();
+      }
+      _pedidoDemo = pedido.conEstado(EstadoPedidoDemo.canceladoSeguridad);
+      return;
+    }
+    if (!p.llegoA(pedido.destino)) return;
+    capa3.completarEntregaPedido();
+    // Se queda en el destino (sin seguir a la siguiente estación).
+    p.aplicarOrden('frenar');
+    _pedidoDemo = pedido.conEstado(EstadoPedidoDemo.entregado);
+  }
+
+  void _limpiarPedidosDemo() {
+    _pedidoDemo = null;
+    _contadorPedidosDemo = 0;
+  }
+
   /// Simulación física del Modo Demo (`null` fuera del demo): robot sobre un
   /// circuito cerrado con destino, obstáculo, batería y órdenes. Solo lectura
   /// para la UI; el destino se cambia con [elegirDestinoDemo].
@@ -1143,6 +1273,7 @@ class MqttService extends ChangeNotifier {
       if (capa3.puedeMover) {
         p.avanzar(dt);
       }
+      _revisarEntregaDemo(p);
     }
     _tDemo += (dt * 1000).round();
     final ahora = DateTime.now();

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/alertas/centro_alertas.dart';
+import '../../core/demo/pedidos_demo.dart';
 import '../../core/demo/simulacion_pista.dart';
 import '../../core/models/estado.dart';
 import '../../core/models/ultrasonido.dart';
@@ -15,6 +16,7 @@ import '../auth/pantalla_escaneo_pista.dart';
 import '../auth/sesion_local.dart';
 import '../conexion/acceso_operacion.dart';
 import '../conexion/tarjeta_conexion.dart';
+import '../pedidos/tarjeta_pedido_demo.dart';
 import 'cockpit_datos.dart';
 import 'cockpit_ui.dart';
 import 'conexion_cockpit.dart';
@@ -49,13 +51,24 @@ class PantallaDashboard extends StatelessWidget {
     final bool demo = sesionEsDemo(context);
     // Operación real: sin conexión establecida no hay nada operativo.
     final bool habilitada = operacionHabilitada(context);
-    final bool conSesion = context.watch<SesionLocal?>()?.activa ?? false;
+    final SesionLocal? sesion = context.watch<SesionLocal?>();
+    final bool conSesion = sesion?.activa ?? false;
+    // Demo con sesión: flujo de pedidos simulado Usuario ↔ Admin (sin MQTT).
+    final bool pedidosDemo = conSesion && demo;
+    final bool avisoAdmin =
+        pedidosDemo &&
+        sesion!.rol == RolUsuario.administrador &&
+        servicio.pedidoDemoPendiente;
 
     if (!tecnico) {
       return ListView(
         key: const Key('vista-limpia'),
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
         children: <Widget>[
+          if (avisoAdmin) ...<Widget>[
+            const _AvisoPedidoPendiente(),
+            const SizedBox(height: 12),
+          ],
           if (conSesion && !demo) ...<Widget>[
             TarjetaConexion(servicio: servicio),
             const SizedBox(height: 12),
@@ -63,11 +76,19 @@ class PantallaDashboard extends StatelessWidget {
           const TarjetaMapaPista(tecnico: false),
           if (habilitada) ...<Widget>[
             const SizedBox(height: 12),
+            if (pedidosDemo) ...<Widget>[
+              const TarjetaPedidoDemo(),
+              const SizedBox(height: 12),
+            ],
             if (circuitoCerrado) ...<Widget>[
               _TarjetaRecorrido(servicio: servicio, pista: pistaActiva),
               const SizedBox(height: 12),
             ],
-            _TarjetaOperacionCapa3(servicio: servicio, tecnico: false),
+            _TarjetaOperacionCapa3(
+              servicio: servicio,
+              tecnico: false,
+              pedidosDemo: pedidosDemo,
+            ),
           ],
         ],
       );
@@ -77,6 +98,10 @@ class PantallaDashboard extends StatelessWidget {
       key: const PageStorageKey<String>('dashboard'),
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 120),
       children: <Widget>[
+        if (avisoAdmin) ...<Widget>[
+          const _AvisoPedidoPendiente(),
+          const SizedBox(height: 12),
+        ],
         if (sin) ...<Widget>[
           _TarjetaEspera(servicio: servicio),
           const SizedBox(height: 12),
@@ -85,12 +110,20 @@ class PantallaDashboard extends StatelessWidget {
         const TarjetaMapaPista(),
         const SizedBox(height: 12),
         if (habilitada) ...<Widget>[
+          if (pedidosDemo) ...<Widget>[
+            const TarjetaPedidoDemo(),
+            const SizedBox(height: 12),
+          ],
           // En circuito cerrado (0 torres): recorrido completo; pedidos unificados en Capa 3.
           if (circuitoCerrado) ...<Widget>[
             _TarjetaRecorrido(servicio: servicio, pista: pistaActiva),
             const SizedBox(height: 12),
           ],
-          _TarjetaOperacionCapa3(servicio: servicio, tecnico: true),
+          _TarjetaOperacionCapa3(
+            servicio: servicio,
+            tecnico: true,
+            pedidosDemo: pedidosDemo,
+          ),
           const SizedBox(height: 12),
         ],
         CockpitColumnas(
@@ -170,6 +203,43 @@ class _DetalleTecnico extends StatelessWidget {
   }
 }
 
+/// Aviso (Admin en Demo) de que hay una solicitud de pedido por atender.
+class _AvisoPedidoPendiente extends StatelessWidget {
+  const _AvisoPedidoPendiente();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      key: const Key('pedido-demo-aviso-pendiente'),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: CockpitColors.warning.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(CockpitRadius.md),
+        border: Border.all(color: CockpitColors.warning.withValues(alpha: 0.5)),
+      ),
+      child: Row(
+        children: <Widget>[
+          const Icon(
+            Icons.notification_important_outlined,
+            size: 20,
+            color: CockpitColors.warning,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              '1 solicitud de pedido pendiente de aprobación',
+              style: CockpitText.bodySm.copyWith(
+                color: CockpitColors.warning,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Tarjeta de recorrido para pistas en **Circuito cerrado** o **Lineal** (`torresControl == 0`):
 /// sin entregas ni destinos de laboratorio, solo la acción de completar el recorrido
 /// y afinar incrementalmente el perfil calibrado de la pista.
@@ -232,6 +302,8 @@ class _TarjetaRecorridoState extends State<_TarjetaRecorrido> {
     final PistaLocal? pista = widget.pista;
     _registrarSiCompleto(sim);
     final bool enCurso = sim != null && sim.vueltaEnCurso;
+    final bool pedidoEnCamino =
+        widget.servicio.pedidoDemo?.estado == EstadoPedidoDemo.enCamino;
     final bool completado = sim != null && sim.vueltaCompletada;
     final int pct = sim == null ? 0 : (sim.progresoVuelta * 100).round();
 
@@ -286,7 +358,10 @@ class _TarjetaRecorridoState extends State<_TarjetaRecorrido> {
           const SizedBox(height: 12),
           FilledButton.icon(
             key: const Key('iniciar-recorrido'),
-            onPressed: enCurso ? null : () => _iniciar(context),
+            // Con un pedido simulado en camino, el viaje del pedido manda.
+            onPressed: enCurso || pedidoEnCamino
+                ? null
+                : () => _iniciar(context),
             icon: Icon(enCurso ? Icons.sync : Icons.play_arrow_rounded),
             label: Text(enCurso ? 'Recorrido en curso' : 'Iniciar recorrido'),
           ),
@@ -1189,10 +1264,18 @@ class _TarjetaObstaculos extends StatelessWidget {
 /// En vista de Operador (`tecnico == false`) se mantiene libre de jerga técnica
 /// (`EN VIVO` / `DEMO`, sin exponer términos de transporte ni brokers).
 class _TarjetaOperacionCapa3 extends StatelessWidget {
-  const _TarjetaOperacionCapa3({required this.servicio, required this.tecnico});
+  const _TarjetaOperacionCapa3({
+    required this.servicio,
+    required this.tecnico,
+    this.pedidosDemo = false,
+  });
 
   final MqttService servicio;
   final bool tecnico;
+
+  /// En la Demo con sesión los pedidos van por `TarjetaPedidoDemo`
+  /// (Usuario ↔ Admin): aquí se ocultan sus botones para no duplicar el flujo.
+  final bool pedidosDemo;
 
   @override
   Widget build(BuildContext context) {
@@ -1405,45 +1488,47 @@ class _TarjetaOperacionCapa3 extends StatelessWidget {
                 icon: const Icon(Icons.radar),
                 label: const Text('Escaneo de ruta'),
               ),
-              FilledButton.icon(
-                key: const Key('capa3-solicitar-pedido'),
-                onPressed: c.puedeSolicitarPedido
-                    ? () => servicio.solicitarPedidoCapa3(
-                        paradaId: c.paradaNombre,
-                      )
-                    : null,
-                icon: const Icon(Icons.local_shipping_outlined),
-                label: const Text('Solicitar pedido'),
-              ),
-              OutlinedButton.icon(
-                key: const Key('capa3-cancelar-pedido'),
-                onPressed: puedeCancelar
-                    ? () => servicio.cancelarPedidoSeguroCapa3()
-                    : null,
-                icon: const Icon(Icons.cancel_outlined),
-                label: const Text('Cancelar pedido'),
-              ),
-              if (c.estadoPedido == EstadoPedidoOperacional.enTransito)
-                OutlinedButton.icon(
-                  key: const Key('capa3-entregar-pedido'),
-                  onPressed: () {
-                    servicio.completarEntregaCapa3();
-                    servicio.cerrarEntregaCapa3();
-                  },
-                  icon: const Icon(Icons.task_alt),
-                  label: const Text('Marcar entregado'),
-                ),
-              if (c.estadoPedido == EstadoPedidoOperacional.cancelacionSegura)
+              if (!pedidosDemo) ...<Widget>[
                 FilledButton.icon(
-                  key: const Key('capa3-confirmar-cancelacion'),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: CockpitColors.warning,
-                    foregroundColor: CockpitColors.primaryText,
-                  ),
-                  onPressed: servicio.confirmarDetencionCancelacionCapa3,
-                  icon: const Icon(Icons.check_circle_outline),
-                  label: const Text('Confirmar detención segura'),
+                  key: const Key('capa3-solicitar-pedido'),
+                  onPressed: c.puedeSolicitarPedido
+                      ? () => servicio.solicitarPedidoCapa3(
+                          paradaId: c.paradaNombre,
+                        )
+                      : null,
+                  icon: const Icon(Icons.local_shipping_outlined),
+                  label: const Text('Solicitar pedido'),
                 ),
+                OutlinedButton.icon(
+                  key: const Key('capa3-cancelar-pedido'),
+                  onPressed: puedeCancelar
+                      ? () => servicio.cancelarPedidoSeguroCapa3()
+                      : null,
+                  icon: const Icon(Icons.cancel_outlined),
+                  label: const Text('Cancelar pedido'),
+                ),
+                if (c.estadoPedido == EstadoPedidoOperacional.enTransito)
+                  OutlinedButton.icon(
+                    key: const Key('capa3-entregar-pedido'),
+                    onPressed: () {
+                      servicio.completarEntregaCapa3();
+                      servicio.cerrarEntregaCapa3();
+                    },
+                    icon: const Icon(Icons.task_alt),
+                    label: const Text('Marcar entregado'),
+                  ),
+                if (c.estadoPedido == EstadoPedidoOperacional.cancelacionSegura)
+                  FilledButton.icon(
+                    key: const Key('capa3-confirmar-cancelacion'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: CockpitColors.warning,
+                      foregroundColor: CockpitColors.primaryText,
+                    ),
+                    onPressed: servicio.confirmarDetencionCancelacionCapa3,
+                    icon: const Icon(Icons.check_circle_outline),
+                    label: const Text('Confirmar detención segura'),
+                  ),
+              ],
             ],
           ),
           if (servicio.simulando && !enAlertaMpu) ...<Widget>[

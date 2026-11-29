@@ -283,7 +283,9 @@ void main() {
         // El User (Demo) configura un pedido/solicitud en la vista limpia
         await _volver(t);
         expect(find.byKey(const Key('vista-limpia')), findsOneWidget);
-        expect(find.byKey(const Key('capa3-solicitar-pedido')), findsOneWidget);
+        // (en la Demo el pedido va por el flujo simulado User ↔ Admin)
+        expect(find.byKey(const Key('pedido-demo-solicitar')), findsOneWidget);
+        expect(find.byKey(const Key('capa3-solicitar-pedido')), findsNothing);
         expect(find.byKey(const Key('boton-conexion')), findsNothing);
         expect(e.servicio.simulando, isTrue);
         // → Admin (Demo) otra vez

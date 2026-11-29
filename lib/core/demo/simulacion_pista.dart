@@ -409,6 +409,38 @@ class SimulacionPista {
     );
   }
 
+  /// **Despacho de un pedido (Demo):** el robot se carga en el Cuarto de
+  /// Componentes (0,0 m) y sale en marcha autónoma hacia [destino], con el
+  /// camino despejado durante el viaje.
+  void iniciarEntrega(DestinoPista destino) {
+    _modoVueltaCompleta = false;
+    _vueltaCompletada = false;
+    _autonomo = true;
+    _enDestino = false;
+    _esperaDestino = 0;
+    _manualRestante = 0;
+    _timeout = false;
+    _ordenDeMovimiento = false;
+    _obsOdo = null;
+    _obsSeRetira = false;
+    _tSinObstaculo = 0;
+    _tBloqueado = 0;
+    _tBajoUmbral = 0;
+    _bloqueado = false;
+    _odo = 0;
+    _v = 0;
+    _vIzq = 0;
+    _vDer = 0;
+    _destino = destino;
+    _inicioTramoM = 0;
+    _tramoTotal = distanciaAlDestino;
+    _registrar('Despacho: sale del Cuarto de Componentes hacia ${destino.nombre}');
+  }
+
+  /// `true` si el robot está detenido en [destino] (llegada confirmada).
+  bool llegoA(DestinoPista destino) =>
+      _destino == destino && _enDestino && !_modoVueltaCompleta;
+
   // ---------------------------------------------------------- simulación
 
   /// Avanza la simulación [dt] segundos (en pasos de ≤ 50 ms).
