@@ -336,7 +336,7 @@ class PintorPista extends CustomPainter {
     }
 
     if (mostrarCheckpointsP05 || esLineal) {
-      final List<double> pcs = puntosControlM.length >= 2
+      final List<double> pcs = puntosControlM.isNotEmpty
           ? puntosControlM
           : puntosControlEquitativos(g.trazado.largoM);
       final double l = g.trazado.largoM > 0 ? g.trazado.largoM : 1.0;
@@ -1102,7 +1102,7 @@ String textoPuntosControlEquitativos(
   double largoM, {
   List<double>? puntosControlM,
 }) {
-  final List<double> pc = (puntosControlM != null && puntosControlM.length >= 2)
+  final List<double> pc = (puntosControlM != null && puntosControlM.isNotEmpty)
       ? puntosControlM
       : puntosControlEquitativos(largoM);
   return <String>[

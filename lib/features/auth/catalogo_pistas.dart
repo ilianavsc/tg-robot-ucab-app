@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../core/demo/simulacion_pista.dart' show SimulacionPista;
 import '../../core/pistas/trazado_pista.dart';
+import 'escaneo_pista.dart';
 import 'sesion_local.dart';
 
 export '../../core/pistas/trazado_pista.dart'
@@ -187,10 +188,10 @@ class MetricasPista {
   final double lineaVistaPct;
 
   /// `true` si todos los segmentos quedaron validados. Las pistas escaneadas
-  /// tienen 3 segmentos (`PC1`–`PC3`); la **Pista C** de la Demo es lineal con
-  /// 3 segmentos (`PC1`, `PC2`, `PC3 / META`).
+  /// tienen 3 segmentos (`PC1`–`PC3`) o, si miden < 2,0 m, un **tramo único**
+  /// (`PC1`); la **Pista C** de la Demo es lineal con 3 segmentos.
   bool get completa =>
-      puntosControlM.length >= 2 &&
+      puntosControlM.isNotEmpty &&
       segmentosValidados.length == puntosControlM.length &&
       segmentosValidados.every((bool v) => v);
 
@@ -517,6 +518,47 @@ class CatalogoPistas extends ChangeNotifier {
     return nueva;
   }
 
+  /// Escaneos en curso por pista (en memoria): al salir de la pantalla de
+  /// escaneo el progreso se conserva y **Continuar escaneo** lo retoma.
+  final Map<String, EscaneoPista> _escaneos = <String, EscaneoPista>{};
+
+  /// Escaneo en curso de la pista [id] (lo crea si no existe). Si la pista
+  /// cambió de geometría, empieza uno nuevo.
+  EscaneoPista escaneoDe(String id) {
+    final PistaLocal? p = porId(id);
+    final TipoGeometriaPista geom =
+        p?.geometria ?? TipoGeometriaPista.circuitoCerrado;
+    final EscaneoPista? previo = _escaneos[id];
+    if (previo != null && previo.geometria == geom) return previo;
+    final EscaneoPista nuevo = EscaneoPista(
+      pistaId: id,
+      largoEstimadoM: p?.longitudM ?? largoCanonicoM,
+      geometria: geom,
+    );
+    _escaneos[id] = nuevo;
+    return nuevo;
+  }
+
+  /// Reemplaza el escaneo en curso de [id] por uno nuevo con [geometria]
+  /// (cambio de tipo de ruta desde la pantalla de escaneo).
+  EscaneoPista reiniciarEscaneo(String id, TipoGeometriaPista geometria) {
+    final int i = _pistas.indexWhere((PistaLocal p) => p.id == id);
+    if (i >= 0 && _pistas[i].geometria != geometria) {
+      _pistas[i] = _pistas[i].copiarCon(geometria: geometria);
+    }
+    _escaneos.remove(id);
+    return escaneoDe(id);
+  }
+
+  /// `true` si la pista [id] tiene un escaneo empezado sin terminar.
+  bool tieneEscaneoEnCurso(String id) {
+    final EscaneoPista? e = _escaneos[id];
+    return e != null && !e.completado && e.tiempoTotalS > 0;
+  }
+
+  /// Escaneo en curso de [id] sin crearlo (`null` si no hay).
+  EscaneoPista? escaneoEnCurso(String id) => _escaneos[id];
+
   /// Cierra el escaneo: guarda las métricas, pasa la pista a **configurada**
   /// y la deja seleccionada como activa. Devuelve `false` si la pista no
   /// existe o las métricas no traen los 3 segmentos validados.
@@ -528,6 +570,7 @@ class CatalogoPistas extends ChangeNotifier {
       estado: EstadoPista.configurada,
       metricas: metricas,
     );
+    _escaneos.remove(id);
     _activaId = id;
     notifyListeners();
     return true;
@@ -562,6 +605,7 @@ class CatalogoPistas extends ChangeNotifier {
     final int i = _pistas.indexWhere((PistaLocal p) => p.id == id);
     if (i < 0) return false;
     _pistas.removeAt(i);
+    _escaneos.remove(id)?.dispose();
     if (_activaId == id) _activaId = null;
     notifyListeners();
     return true;

@@ -53,8 +53,10 @@ void main() {
       s.avanzar(s.duracionEtapaS + 0.01);
       expect(s.etapa, EtapaEscaneo.viaje2);
       expect(s.tramoActual, (2.0, 4.0));
+      // Escaneo 3/5 = viaje completo: consolida S1 y suma una pasada a cada
+      // segmento (P05).
       expect(s.segmentosValidados, <bool>[true, false, false]);
-      expect(s.lecturasSegmento, <int>[3, 0, 0]);
+      expect(s.lecturasSegmento, <int>[1, 1, 1]);
       s.dispose();
     });
 

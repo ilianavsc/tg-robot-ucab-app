@@ -599,7 +599,7 @@ void main() {
           'viaje3',
         ]);
         expect(find.byKey(const Key('escaneo-listo')), findsOneWidget);
-        expect(find.text('CONFIGURADA'), findsOneWidget);
+        expect(find.text('CALIBRADA · LISTA (5/5)'), findsOneWidget);
         expect(find.text('3/3'), findsOneWidget);
         expect(find.text('3/3 · 3/3 · 3/3 (9/9)'), findsOneWidget);
         // sin auto-avance por temporizador: el usuario confirma el regreso

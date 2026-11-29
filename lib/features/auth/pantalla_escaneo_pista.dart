@@ -9,6 +9,7 @@ import '../../core/mqtt/mqtt_service.dart';
 import '../../core/operacion/capa3_operacional.dart';
 import '../../core/theme/cockpit_theme.dart';
 import '../../core/pistas/trazado_pista.dart';
+import 'analisis_escaneo.dart';
 import 'catalogo_pistas.dart';
 import 'escaneo_pista.dart';
 
@@ -54,11 +55,9 @@ class _PantallaEscaneoPistaState extends State<PantallaEscaneoPista>
     final TipoGeometriaPista geom =
         _pista?.geometria ?? TipoGeometriaPista.circuitoCerrado;
     final double largo = _pista?.longitudM ?? 9.0;
-    _escaneo = EscaneoPista(
-      pistaId: widget.pistaId,
-      largoEstimadoM: largo,
-      geometria: geom,
-    );
+    // Retoma el escaneo guardado en el catálogo (Continuar escaneo) o empieza
+    // uno nuevo: salir de la pantalla no pierde el progreso.
+    _escaneo = widget.catalogo.escaneoDe(widget.pistaId);
     final bool esLineal = geom == TipoGeometriaPista.lineal;
     final String paradaInicial = esLineal ? 'Estación 1' : '';
     _paradaCtrl = TextEditingController(text: paradaInicial);
@@ -76,7 +75,7 @@ class _PantallaEscaneoPistaState extends State<PantallaEscaneoPista>
   void _tick(Duration t) {
     final double dt = (t - _ultimo).inMicroseconds / 1e6;
     _ultimo = t;
-    if (dt <= 0 || _escaneo.completado) return;
+    if (dt <= 0 || _escaneo.completado || _escaneo.pausado) return;
     final double dtClamped = math.min(dt, 0.25);
     setState(() {
       // Reloj de Capa 3: cinemática real (0,41 m/s -> 21,95 s) acelerada
@@ -106,13 +105,7 @@ class _PantallaEscaneoPistaState extends State<PantallaEscaneoPista>
           ? TipoGeometriaPista.lineal
           : TipoGeometriaPista.circuitoCerrado;
       if (_escaneo.geometria != nuevaGeom) {
-        final double largo = _pista?.longitudM ?? 9.0;
-        _escaneo.dispose();
-        _escaneo = EscaneoPista(
-          pistaId: widget.pistaId,
-          largoEstimadoM: largo,
-          geometria: nuevaGeom,
-        );
+        _escaneo = widget.catalogo.reiniciarEscaneo(widget.pistaId, nuevaGeom);
         _guardada = false;
         if (!_ticker.isActive) {
           _ultimo = Duration.zero;
@@ -151,8 +144,7 @@ class _PantallaEscaneoPistaState extends State<PantallaEscaneoPista>
       if (_capa3.estadoRuta == EstadoRutaOperacional.sinRuta) {
         final ResultadoCapa3 r = _servicio.iniciarEscaneoCapa3();
         if (!r.ok) {
-          _errorValidacionParada =
-              'Parada obligatoria en Ruta Lineal para iniciar el doble escaneo.';
+          _errorValidacionParada = 'Parada obligatoria en Ruta Lineal para iniciar el doble escaneo.';
           return;
         }
       }
@@ -192,7 +184,7 @@ class _PantallaEscaneoPistaState extends State<PantallaEscaneoPista>
     _ticker.stop(canceled: true);
     _ticker.dispose();
     _paradaCtrl.dispose();
-    _escaneo.dispose();
+    // El escaneo pertenece al catálogo (se retoma con Continuar escaneo).
     super.dispose();
   }
 
@@ -264,18 +256,39 @@ class _PantallaEscaneoPistaState extends State<PantallaEscaneoPista>
                   const SizedBox(height: 6),
                   Text(
                     listo
-                        ? 'Escaneo completo · ${_escaneo.tiempoTotalS.toStringAsFixed(0)} s simulados'
+                        ? 'Calibrada · Lista (5/5) · ${_escaneo.tiempoTotalS.toStringAsFixed(0)} s simulados'
                         : '${_escaneo.etapa.titulo}'
-                              '${_escaneo.etapa.esViaje ? ' (lectura ${_escaneo.lecturaActualEnSegmento}/3)' : ''}'
                               ' · ${_m(_escaneo.posicionM)} m · '
-                              '${_m(_escaneo.velocidadMs)} m/s',
+                              '${_m(_escaneo.velocidadMs)} m/s'
+                              '${_escaneo.pausado ? ' · EN PAUSA' : ''}',
                     key: const Key('escaneo-estado'),
                     style: CockpitText.telemetrySm.copyWith(
                       color: CockpitColors.onSurfaceVariant,
                     ),
                   ),
+                  if (!listo) ...<Widget>[
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      key: const Key('escaneo-pausar'),
+                      onPressed: () =>
+                          setState(() => _escaneo.pausar(!_escaneo.pausado)),
+                      icon: Icon(
+                        _escaneo.pausado
+                            ? Icons.play_arrow_rounded
+                            : Icons.pause_rounded,
+                        size: 18,
+                      ),
+                      label: Text(
+                        _escaneo.pausado
+                            ? 'Reanudar escaneo'
+                            : 'Pausar escaneo',
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 14),
                   _Etapas(escaneo: _escaneo),
+                  const SizedBox(height: 14),
+                  PanelAnalisisEscaneo(escaneo: _escaneo),
                   const SizedBox(height: 14),
                   _Datos(escaneo: _escaneo, formato: _m),
                   const SizedBox(height: 14),
@@ -288,7 +301,7 @@ class _PantallaEscaneoPistaState extends State<PantallaEscaneoPista>
                       onPressed: _volver,
                       icon: const Icon(Icons.login),
                       label: const Text(
-                        'Pista configurada · ir a iniciar sesión',
+                        'Calibrada · Lista (5/5) · ir a iniciar sesión',
                       ),
                     )
                   else
@@ -392,9 +405,7 @@ class _Cabecera extends StatelessWidget {
             shape: StadiumBorder(side: BorderSide(color: c)),
           ),
           child: Text(
-            configurada
-                ? EstadoPista.configurada.etiqueta.toUpperCase()
-                : 'PENDIENTE · EN ESCANEO',
+            configurada ? 'CALIBRADA · LISTA (5/5)' : 'PENDIENTE · EN ESCANEO',
             style: CockpitText.labelMd.copyWith(color: c),
           ),
         ),
@@ -480,30 +491,26 @@ class _PintorEscaneo extends CustomPainter {
 
     final bool enLenta = _etapa == EtapaEscaneo.lecturaLenta;
     final bool enNormal = _etapa == EtapaEscaneo.pasadaNormal;
-    final bool enSecciones = _etapa.esViaje || _etapa == EtapaEscaneo.completado;
+    final Paint base = Paint()
+      ..color = CockpitColors.outline.withValues(alpha: 0.55)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.4
+      ..strokeCap = StrokeCap.round;
 
-    // Encuadre del fondo digital: en Fase 1 crece con lo recorrido; desde Fase 2
-    // queda fijado con las dimensiones medidas del plano.
     if (enLenta) {
+      // Escaneo 1/5 · Muestreo base: geometría descubierta en trazo neutro.
       if (_pos > 0.02) {
         final Path descubierto = m.extractPath(0, f(_pos));
-        final Rect marco = descubierto.getBounds().inflate(10);
         canvas.drawRect(
-          marco,
+          descubierto.getBounds().inflate(10),
           Paint()
-            ..color = CockpitColors.warning.withValues(alpha: 0.35)
+            ..color = CockpitColors.outlineVariant.withValues(alpha: 0.6)
             ..style = PaintingStyle.stroke
             ..strokeWidth = 1.2,
         );
-        _punteado(
-          canvas,
-          descubierto,
-          CockpitColors.warning.withValues(alpha: 0.85),
-          2.6,
-        );
+        _punteado(canvas, descubierto, base.color, 2.6);
       }
-    } else if (enNormal) {
-      // Fondo acotado + primer dibujo digital trazado en vivo (0 -> _pos)
+    } else {
       final Rect marcoFijo = camino.getBounds().inflate(10);
       canvas.drawRect(
         marcoFijo,
@@ -512,69 +519,43 @@ class _PintorEscaneo extends CustomPainter {
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.2,
       );
-      if (_pos > 0.02) {
-        canvas.drawPath(
-          m.extractPath(0, f(_pos)),
-          Paint()
-            ..color = CockpitColors.primary
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 5
-            ..strokeCap = StrokeCap.round,
-        );
-      }
-    } else if (enSecciones) {
-      // Ruta digital V1 descubierta en Fase 2 + consolidación por sección
-      final Rect marcoFijo = camino.getBounds().inflate(10);
-      canvas.drawRect(
-        marcoFijo,
-        Paint()
-          ..color = CockpitColors.outlineVariant.withValues(alpha: 0.28)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.0,
-      );
-      canvas.drawPath(
-        camino,
-        Paint()
-          ..color = CockpitColors.outlineVariant.withValues(alpha: 0.75)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 5
-          ..strokeCap = StrokeCap.round,
-      );
-      if (e.puntosControlM.length == 3) {
-        final List<(double, double)> tramos = <(double, double)>[
-          (0, e.puntosControlM[0]),
-          (e.puntosControlM[0], e.puntosControlM[1]),
-          (e.puntosControlM[1], largo),
-        ];
-        for (int i = 0; i < 3; i++) {
-          final bool activo = _etapa.segmento == i;
-          if (!_seg[i] && !activo) continue;
-          canvas.drawPath(
-            m.extractPath(f(tramos[i].$1), f(tramos[i].$2)),
-            Paint()
-              ..color = _seg[i]
-                  ? CockpitColors.ok
-                  : CockpitColors.primary.withValues(alpha: 0.45)
-              ..style = PaintingStyle.stroke
-              ..strokeWidth = 5.5,
+      final int nSeg = e.cantidadSegmentos;
+      if (enNormal) {
+        // Escaneo 2/5: la ruta se traza punteada y coloreada por segmento.
+        for (int i = 0; i < nSeg; i++) {
+          final (double a, double b) = e.rangoSegmento(i);
+          if (_pos <= a) continue;
+          _punteado(
+            canvas,
+            m.extractPath(f(a), f(math.min(_pos, b))),
+            colorSegmentoEscaneo(i),
+            3.2,
           );
         }
-      }
-      final (double a, double _) = e.tramoActual;
-      if (_etapa != EtapaEscaneo.completado && _pos > a) {
-        canvas.drawPath(
-          m.extractPath(f(a), f(_pos)),
-          Paint()
-            ..color = CockpitColors.primary
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 5.5
-            ..strokeCap = StrokeCap.round,
-        );
+      } else {
+        // Calibración 3/5–5/5: trazo base neutro y un segmento sólido por
+        // viaje (los calibrados quedan sólidos; el actual crece con el robot).
+        _punteado(canvas, camino, base.color, 2.4);
+        final int? actual = e.segmentoEnCalibracion;
+        for (int i = 0; i < nSeg; i++) {
+          final (double a, double b) = e.rangoSegmento(i);
+          final bool hecho = i < _seg.length && _seg[i];
+          final double hasta = hecho ? b : (actual == i ? _pos.clamp(a, b) : a);
+          if (hasta <= a + 1e-6) continue;
+          canvas.drawPath(
+            m.extractPath(f(a), f(hasta)),
+            Paint()
+              ..color = colorSegmentoEscaneo(i)
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 5.5
+              ..strokeCap = StrokeCap.round,
+          );
+        }
       }
     }
 
     // Inicio visible desde el primer avance; PC1–PC3 se revelan en Fase 2
-    final List<double> pcEquitativos = puntosControlEquitativos(largo);
+    final List<double> pcEquitativos = puntosControlEscaneo(largo);
     final List<double> pc = enLenta
         ? const <double>[]
         : (e.puntosControlM.isEmpty
@@ -590,7 +571,9 @@ class _PintorEscaneo extends CustomPainter {
     );
     for (int i = 0; i < pc.length; i++) {
       final Offset q = m.getTangentForOffset(f(pc[i]))!.position;
-      final String etq = i == 2 ? 'PC3 / META' : 'PC${i + 1}';
+      final String etq = i == pc.length - 1
+          ? 'PC${i + 1} / META'
+          : 'PC${i + 1}';
       _rombo(
         canvas,
         q,
@@ -623,7 +606,7 @@ class _PintorEscaneo extends CustomPainter {
     final TextPainter tp = TextPainter(
       text: TextSpan(
         text: _etapa == EtapaEscaneo.completado
-            ? 'SEGMENTOS 1–3 VALIDADOS'
+            ? 'CALIBRADA · LISTA (5/5)'
             : _etapa.titulo.toUpperCase(),
         style: CockpitText.telemetrySm.copyWith(
           color: _etapa == EtapaEscaneo.completado
@@ -700,6 +683,7 @@ class _PintorEscaneo extends CustomPainter {
       !_iguales(old._seg, _seg);
 
   static bool _iguales(List<bool> a, List<bool> b) {
+    if (a.length != b.length) return false;
     for (int i = 0; i < a.length; i++) {
       if (a[i] != b[i]) return false;
     }
@@ -836,7 +820,7 @@ class _Datos extends StatelessWidget {
             : 'TCRT5000 100 % · MPU-6050 ${e.geometria == TipoGeometriaPista.lineal ? '0°' : '360°'} · odometría',
       ),
       (
-        'PC1 · PC2 · PC3 (L/3)',
+        e.tramoUnico ? 'PC1 (tramo único)' : 'PC1 · PC2 · PC3 (L/3)',
         e.puntosControlM.isEmpty
             ? '—'
             : e.puntosControlM.map((double v) => '${formato(v)} m').join(' · '),
@@ -850,12 +834,13 @@ class _Datos extends StatelessWidget {
                   .join(' · '),
       ),
       (
-        'Lecturas por segmento',
-        '${e.lecturasSegmento.map((int n) => '$n/3').join(' · ')} (${e.totalLecturasCompletadas}/9)',
+        'Calibraciones por segmento',
+        '${e.lecturasSegmento.map((int n) => '$n/3').join(' · ')} '
+            '(${e.totalLecturasCompletadas}/${e.lecturasSegmento.length * 3})',
       ),
       (
         'Segmentos validados',
-        '${e.segmentosValidados.where((bool v) => v).length}/3',
+        '${e.segmentosValidados.where((bool v) => v).length}/${e.segmentosValidados.length}',
       ),
     ];
     return Container(
