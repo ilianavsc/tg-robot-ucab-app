@@ -16,7 +16,7 @@ export '../../core/pistas/trazado_pista.dart'
 ///
 /// * [configurada]: ya pasó por el escaneo completo del Gemelo Digital
 ///   (lectura lenta, pasada normal y 3 viajes de verificación).
-/// * [pendiente]: recién creada desde `+ Nueva pista`; está **en escaneo** y
+/// * [pendiente]: recién creada desde **Pistas → Pista nueva**; está **en escaneo** y
 ///   el Operador no puede iniciar sesión con ella hasta completarlo.
 enum EstadoPista {
   configurada('configurada', 'Configurada'),

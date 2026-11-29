@@ -546,7 +546,7 @@ void main() {
       expect(payload['schema_version'], RobotMqttContract.schemaVersion);
     });
 
-    testWidgets('Brecha 2: Dashboard muestra Estabilidad del robot (pitch/roll/g sin jerga MPU-6050) y acceso a Escaneo de ruta', (WidgetTester tester) async {
+    testWidgets('Brecha 2: Dashboard muestra Estabilidad del robot (pitch/roll/g sin jerga MPU-6050) sin acceso duplicado a Escaneo de ruta', (WidgetTester tester) async {
       final MqttService svc = MqttService();
       addTearDown(svc.dispose);
       svc.debugProcesarSensoresInercial(jsonEncode(<String, dynamic>{
@@ -586,7 +586,9 @@ void main() {
       expect(find.text('Pitch: 2.5°'), findsOneWidget);
       expect(find.text('Roll: -1.2°'), findsOneWidget);
       expect(find.text('Acel.: 1.01 g'), findsOneWidget);
-      expect(find.byKey(const Key('capa3-abrir-escaneo')), findsOneWidget);
+      // El escaneo de ruta solo se abre desde Pistas → Pista nueva.
+      expect(find.byKey(const Key('capa3-abrir-escaneo')), findsNothing);
+      expect(find.text('Escaneo de ruta'), findsNothing);
       // Cero jerga técnica en vista Operador
       expect(find.textContaining('MPU-6050'), findsNothing);
       expect(find.textContaining('MQTT'), findsNothing);

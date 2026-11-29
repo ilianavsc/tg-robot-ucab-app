@@ -12,7 +12,6 @@ import '../../core/mqtt/mqtt_service.dart';
 import '../../core/operacion/capa3_operacional.dart';
 import '../../core/theme/cockpit_theme.dart';
 import '../auth/catalogo_pistas.dart';
-import '../auth/pantalla_escaneo_pista.dart';
 import '../auth/sesion_local.dart';
 import '../conexion/acceso_operacion.dart';
 import '../conexion/tarjeta_conexion.dart';
@@ -1463,31 +1462,7 @@ class _TarjetaOperacionCapa3 extends StatelessWidget {
             spacing: 8,
             runSpacing: 8,
             children: <Widget>[
-              OutlinedButton.icon(
-                key: const Key('capa3-abrir-escaneo'),
-                onPressed: () {
-                  final CatalogoPistas? catalogo = context
-                      .read<CatalogoPistas?>();
-                  if (catalogo == null) return;
-                  final PistaLocal? activa = catalogo.activa;
-                  final String pistaId =
-                      activa?.id ??
-                      (catalogo.pistas.isNotEmpty
-                          ? catalogo.pistas.first.id
-                          : '');
-                  if (pistaId.isEmpty) return;
-                  Navigator.of(context).push<bool>(
-                    MaterialPageRoute<bool>(
-                      builder: (_) => PantallaEscaneoPista(
-                        catalogo: catalogo,
-                        pistaId: pistaId,
-                      ),
-                    ),
-                  );
-                },
-                icon: const Icon(Icons.radar),
-                label: const Text('Escaneo de ruta'),
-              ),
+              // El escaneo de ruta vive solo en Pistas → Pista nueva.
               if (!pedidosDemo) ...<Widget>[
                 FilledButton.icon(
                   key: const Key('capa3-solicitar-pedido'),

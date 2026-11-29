@@ -52,7 +52,7 @@ class _PantallaLoginState extends State<PantallaLogin> {
     super.dispose();
   }
 
-  /// `+ Nueva pista`: crea la pista en modo básico (0 torres, pendiente) y
+  /// **Pista nueva**: crea la pista en modo básico (0 torres, pendiente) y
   /// abre de inmediato el Escaneo y Validación de Pista (Gemelo Digital).
   Future<void> _confirmarEliminarPista(
     CatalogoPistas catalogo,
@@ -217,7 +217,7 @@ class _PantallaLoginState extends State<PantallaLogin> {
   );
 
   /// Abre el **gestor de pistas**: lista de pistas (la activa marcada),
-  /// eliminar y `+ Nueva pista`. Tocar una pista la selecciona como activa.
+  /// eliminar y **Pista nueva** (único acceso al escaneo de ruta). Tocar una pista la selecciona como activa.
   Future<void> _abrirPistas(CatalogoPistas catalogo) async {
     final String? accion = await showModalBottomSheet<String>(
       context: context,
@@ -643,7 +643,7 @@ class _HojaPistas extends StatelessWidget {
                     size: 18,
                     color: CockpitColors.primary,
                   ),
-                  label: const Text('+ Nueva pista'),
+                  label: const Text('Pista nueva'),
                 ),
               ],
             ),

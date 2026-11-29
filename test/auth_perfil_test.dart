@@ -448,6 +448,9 @@ void main() {
         expect(find.byKey(const Key('pista-item-B')), findsNothing);
         expect(find.byKey(const Key('pista-pendiente-A')), findsNothing);
         expect(find.byKey(const Key('pista-nueva')), findsOneWidget);
+        // Un único indicador: el ícono, sin "+" duplicado en el texto
+        expect(find.text('Pista nueva'), findsOneWidget);
+        expect(find.textContaining('+'), findsNothing);
         // Se quita la selección eliminando la única pista
         await _tocar(t, find.byKey(const Key('pista-eliminar-A')));
         await _tocar(t, find.byKey(const Key('pista-eliminar-confirmar')));
@@ -508,7 +511,7 @@ void main() {
     });
 
     testWidgets(
-      '+ Nueva pista nace pendiente y bloquea al Operador hasta completar el escaneo',
+      'Pista nueva nace pendiente y bloquea al Operador hasta completar el escaneo',
       (WidgetTester t) async {
         final _Entorno e = await _montar(t);
         await _tocar(t, find.byKey(const Key('login-pistas')));
@@ -615,7 +618,7 @@ void main() {
     );
 
     testWidgets(
-      '+ Nueva pista permite elegir Lineal (Pista B), escanea con checkpoints L/3 y 3 lecturas/segmento y dibuja mapa lineal',
+      'Pista nueva permite elegir Lineal (Pista B), escanea con checkpoints L/3 y 3 lecturas/segmento y dibuja mapa lineal',
       (WidgetTester t) async {
         final _Entorno e = await _montar(t);
         await _tocar(t, find.byKey(const Key('login-pistas')));
