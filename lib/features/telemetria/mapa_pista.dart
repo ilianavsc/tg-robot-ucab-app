@@ -1008,6 +1008,14 @@ class TarjetaMapaPista extends StatelessWidget {
           color: CockpitColors.hazard,
         );
       }
+      if (sim.enBase) {
+        // Demo (Pista C): detenido en INICIO hasta un viaje autorizado.
+        return (
+          visual: EstadoVisualRobot.detenido,
+          etiqueta: 'EN BASE',
+          color: CockpitColors.warning,
+        );
+      }
       if (sim.fase == FaseMision.pausada) {
         final bool frenado = ultimoComando == 'frenar';
         return (

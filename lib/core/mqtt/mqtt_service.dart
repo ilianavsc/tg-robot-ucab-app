@@ -403,7 +403,12 @@ class MqttService extends ChangeNotifier {
       _guardarOrden(id, comando);
       _ordenesDemo++;
       // La orden actúa al instante sobre la simulación (frenar, auto, D-pad).
-      _pista?.aplicarOrden(comando);
+      // En la Pista C de la Demo el robot solo se mueve con un viaje
+      // autorizado (pedido despachado o envío confirmado): fuera de eso solo
+      // se acepta frenar.
+      if (comando == 'frenar' || !_movimientoDemoBloqueado) {
+        _pista?.aplicarOrden(comando);
+      }
       _actualizarDemo(0);
       late final Timer tAck;
       tAck = Timer(const Duration(milliseconds: 300), () {
@@ -1124,6 +1129,12 @@ class MqttService extends ChangeNotifier {
   /// `true` si la Demo tiene una solicitud esperando la aprobación del Admin.
   bool get pedidoDemoPendiente =>
       _pedidoDemo?.estado == EstadoPedidoDemo.pendienteAprobacion;
+
+  /// `true` si, en la pista lineal de la Demo, el robot debe seguir detenido
+  /// porque no hay un viaje autorizado en curso.
+  bool get _movimientoDemoBloqueado =>
+      (_pista?.lineal ?? false) &&
+      _pedidoDemo?.estado != EstadoPedidoDemo.enCamino;
 
   /// `true` si hay un envío esperando la confirmación del receptor.
   bool get envioDemoEsperando =>

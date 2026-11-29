@@ -334,12 +334,17 @@ void main() {
     });
 
     test(
-      'en marcha autónoma recorre PC1 (2 m) y se queda en la META (6 m)',
+      'con orden auto recorre PC1 (2 m) y se queda en la META (6 m)',
       () {
         final SimulacionPista s = SimulacionPista(
           longitudM: largoPistaCM,
           lineal: true,
         );
+        // Nace detenida en la base: solo se mueve con una orden explícita.
+        expect(s.enBase, isTrue);
+        s.avanzar(5);
+        expect(s.posicionM, 0.0);
+        expect(s.aplicarOrden('auto'), isTrue);
         expect(s.destino, DestinoPista.puntoControl);
         expect(s.distanciaAlDestino, closeTo(2.0, 1e-9));
         double previa = 0;

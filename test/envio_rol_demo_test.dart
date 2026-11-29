@@ -197,6 +197,83 @@ void main() {
     });
   });
 
+  group('Demo detenida en 0,00 m hasta un viaje autorizado', () {
+    test('al iniciar la Demo el robot queda en base y no se mueve solo', () {
+      final MqttService s = MqttService();
+      s.iniciarSimulacion(longitudM: largoPistaCM);
+      expect(s.pista!.enBase, isTrue);
+      for (int i = 0; i < 5; i++) {
+        s.debugEmitirPasoDemo(); // 10 s de reloj simulado
+        expect(s.pista!.posicionM, 0.0);
+        expect(s.pista!.velocidad, 0.0);
+        expect(s.pista!.enBase, isTrue);
+      }
+      // Telemetría viva pero en reposo
+      expect(s.ultimoEstado!.numero, greaterThan(0));
+      expect(s.ultimoEstado!.vIzq, 0.0);
+      expect(s.ultimoEstado!.vDer, 0.0);
+      expect(s.ultimoUltrasonido!.frenteCm, 150);
+      s.detenerSimulacion();
+      s.dispose();
+    });
+
+    test('órdenes de movimiento sin viaje autorizado no mueven el robot', () {
+      final MqttService s = MqttService();
+      s.iniciarSimulacion(longitudM: largoPistaCM);
+      for (final String cmd in <String>['auto', 'adelante', 'derecha']) {
+        expect(s.publicarOrden(cmd), isTrue);
+        s.debugEmitirPasoDemo();
+        expect(s.pista!.posicionM, 0.0, reason: cmd);
+      }
+      // Pedido despachado: ahora sí avanza
+      s.solicitarPedidoDemo(estacion: 1);
+      s.debugEmitirPasoDemo();
+      expect(s.pista!.posicionM, 0.0, reason: 'pendiente de aprobación');
+      expect(s.aprobarPedidoDemo(), isNull);
+      s.debugEmitirPasoDemo();
+      expect(s.pista!.posicionM, greaterThan(0));
+      for (int i = 0; i < 20 && s.pedidoDemo!.estado.activo; i++) {
+        s.debugEmitirPasoDemo();
+      }
+      expect(s.pedidoDemo!.estado, EstadoPedidoDemo.entregado);
+      final double fin = s.pista!.posicionM;
+      // Tras la entrega sigue detenido
+      for (int i = 0; i < 3; i++) {
+        s.debugEmitirPasoDemo();
+        expect(s.pista!.posicionM, closeTo(fin, 1e-9));
+      }
+      s.publicarOrden('auto');
+      s.debugEmitirPasoDemo();
+      expect(s.pista!.posicionM, closeTo(fin, 1e-9));
+      s.detenerSimulacion();
+      s.dispose();
+    });
+
+    for (final (String nombre, Size tamano) in <(String, Size)>[
+      ('390×844', const Size(390, 844)),
+      ('1280×840', const Size(1280, 840)),
+    ]) {
+      testWidgets('UI $nombre: el mapa muestra EN BASE en 0,00 m sin moverse', (
+        WidgetTester t,
+      ) async {
+        final _Entorno e = await _montar(t, tamano);
+        await _tocar(t, find.byKey(const Key('login-demo')));
+        // Varios segundos de reloj real de la Demo
+        for (int i = 0; i < 12; i++) {
+          await t.pump(const Duration(milliseconds: 250));
+        }
+        e.servicio.debugEmitirPasoDemo();
+        await t.pump();
+        expect(e.servicio.pista!.posicionM, 0.0);
+        expect(find.text('EN BASE'), findsOneWidget);
+        expect(find.text('EN MARCHA'), findsNothing);
+        expect(find.textContaining('0,00 / 6,0 m'), findsOneWidget);
+        expect(t.takeException(), isNull);
+        await _cerrar(t, e);
+      });
+    }
+  });
+
   group('Envío con carga y confirmación del receptor (Pista C)', () {
     test('fuera de la Demo no se pueden crear envíos', () {
       final MqttService s = MqttService();

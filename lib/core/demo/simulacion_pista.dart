@@ -87,6 +87,9 @@ class SimulacionPista {
        posiciones = lineal
            ? posicionesLinealesPara(longitudM, puntosControlM)
            : posicionesPara(longitudM) {
+    // Pista lineal (Demo): el robot nace DETENIDO en la base (0,00 m) y solo
+    // se mueve bajo demanda (pedido despachado o envío confirmado).
+    if (lineal) _autonomo = false;
     _tramoTotal = distanciaAlDestino;
   }
 
@@ -508,6 +511,15 @@ class SimulacionPista {
     _tramoTotal = 0;
     _registrar('Envío preparado en el Cuarto de Componentes: espera al receptor');
   }
+
+  /// `true` si el robot está **en base**: pista lineal, detenido en 0,00 m y
+  /// sin viaje en curso (estado inicial de la Demo y espera del receptor).
+  bool get enBase =>
+      lineal &&
+      !_autonomo &&
+      _odo.abs() < 0.005 &&
+      _v.abs() < 0.005 &&
+      !(_manualRestante > 0 && (_manualVIzq != 0 || _manualVDer != 0));
 
   /// `true` si el robot está detenido en la estación de [destinoM] metros del
   /// pedido en curso (llegada confirmada).
