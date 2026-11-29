@@ -478,6 +478,37 @@ class SimulacionPista {
     );
   }
 
+  /// **Envío en espera (Demo):** el robot queda detenido en el Cuarto de
+  /// Componentes (0,0 m) mientras el receptor confirma; no se mueve hasta
+  /// [iniciarEntrega].
+  void esperarEnOrigen() {
+    _modoVueltaCompleta = false;
+    _vueltaCompletada = false;
+    _autonomo = false;
+    _enDestino = false;
+    _esperaDestino = 0;
+    _manualVIzq = 0;
+    _manualVDer = 0;
+    _manualRestante = 0;
+    _timeout = false;
+    _ordenDeMovimiento = false;
+    _obsOdo = null;
+    _obsSeRetira = false;
+    _tSinObstaculo = 0;
+    _tBloqueado = 0;
+    _tBajoUmbral = 0;
+    _bloqueado = false;
+    _odo = 0;
+    _v = 0;
+    _vIzq = 0;
+    _vDer = 0;
+    _objetivoM = null;
+    _destino = DestinoPista.cuartoComponentes;
+    _inicioTramoM = 0;
+    _tramoTotal = 0;
+    _registrar('Envío preparado en el Cuarto de Componentes: espera al receptor');
+  }
+
   /// `true` si el robot está detenido en la estación de [destinoM] metros del
   /// pedido en curso (llegada confirmada).
   bool llegoA(double destinoM) {

@@ -1125,6 +1125,10 @@ class MqttService extends ChangeNotifier {
   bool get pedidoDemoPendiente =>
       _pedidoDemo?.estado == EstadoPedidoDemo.pendienteAprobacion;
 
+  /// `true` si hay un envío esperando la confirmación del receptor.
+  bool get envioDemoEsperando =>
+      _pedidoDemo?.estado == EstadoPedidoDemo.esperandoReceptor;
+
   /// `true` si se puede crear una solicitud nueva (Demo activa y sin pedido en
   /// curso: el anterior está entregado o rechazado).
   bool get puedeSolicitarPedidoDemo =>
@@ -1163,6 +1167,7 @@ class MqttService extends ChangeNotifier {
       ),
       solicitante: solicitante,
       estado: EstadoPedidoDemo.pendienteAprobacion,
+      tipo: TipoPedidoDemo.solicitud,
     );
     notifyListeners();
     return true;
@@ -1174,15 +1179,90 @@ class MqttService extends ChangeNotifier {
   /// el motivo si no (p. ej. ruta bloqueada por una alerta de seguridad).
   String? aprobarPedidoDemo() {
     final PedidoDemo? pedido = _pedidoDemo;
-    final SimulacionPista? p = _pista;
-    if (_descartado || !_simulando || p == null) return 'Demo inactiva';
+    if (_descartado || !_simulando || _pista == null) return 'Demo inactiva';
     if (pedido == null ||
+        pedido.esEnvio ||
         pedido.estado != EstadoPedidoDemo.pendienteAprobacion) {
       return 'No hay solicitud pendiente';
     }
+    return _despacharDemo(pedido);
+  }
+
+  /// **Envío (Demo):** el rol actual ([emisorAdmin]) envía una [carga] por la
+  /// Pista C hasta la META. El robot **no arranca**: queda detenido en el
+  /// Cuarto de Componentes en *Esperando confirmación del receptor* hasta que
+  /// el otro rol confirme con [confirmarEnvioDemo]. No toca MQTT.
+  bool solicitarEnvioDemo({
+    required CargaEnvioDemo carga,
+    required bool emisorAdmin,
+    String? emisor,
+  }) {
+    final SimulacionPista? p = _pista;
+    if (_descartado || !puedeSolicitarPedidoDemo || p == null) return false;
+    final List<double> estaciones = estacionesPedidoDemo;
+    if (estaciones.isEmpty) return false;
+    if (capa3.estadoPedido == EstadoPedidoOperacional.entregado) {
+      capa3.cerrarEntregaPedido();
+    }
+    final int n = estaciones.length;
+    _pedidoDemo = PedidoDemo(
+      numero: ++_contadorPedidosDemo,
+      componente: carga.nombre,
+      estacion: n,
+      destinoM: estaciones[n - 1],
+      etiquetaDestino: etiquetaEstacionDemo(n, n, estaciones[n - 1]),
+      solicitante:
+          emisor ??
+          (emisorAdmin ? SesionDemoNombres.admin : SesionDemoNombres.user),
+      estado: EstadoPedidoDemo.esperandoReceptor,
+      tipo: TipoPedidoDemo.envio,
+      emisorAdmin: emisorAdmin,
+      conCarga: carga.conCarga,
+    );
+    p.esperarEnOrigen();
+    _actualizarDemo(0);
+    return true;
+  }
+
+  /// **Receptor (Demo):** confirma la recepción del envío y el robot arranca
+  /// por la Pista C (0 → 2 → 4 → 6 m). [porAdmin] es el rol que confirma: debe
+  /// ser el contrario al emisor. Devuelve `null` si arrancó o el motivo.
+  String? confirmarEnvioDemo({required bool porAdmin}) {
+    final PedidoDemo? pedido = _pedidoDemo;
+    if (_descartado || !_simulando || _pista == null) return 'Demo inactiva';
+    if (pedido == null ||
+        !pedido.esEnvio ||
+        pedido.estado != EstadoPedidoDemo.esperandoReceptor) {
+      return 'No hay envío esperando confirmación';
+    }
+    if (porAdmin == pedido.emisorAdmin) {
+      return 'Debe confirmar el receptor (el otro rol)';
+    }
+    return _despacharDemo(pedido);
+  }
+
+  /// **Receptor (Demo):** no acepta el envío; el robot sigue en el origen.
+  bool cancelarEnvioDemo() {
+    final PedidoDemo? pedido = _pedidoDemo;
+    if (_descartado ||
+        pedido == null ||
+        !pedido.esEnvio ||
+        pedido.estado != EstadoPedidoDemo.esperandoReceptor) {
+      return false;
+    }
+    _pedidoDemo = pedido.conEstado(EstadoPedidoDemo.cancelado);
+    notifyListeners();
+    return true;
+  }
+
+  /// Registra el viaje en el modelo local de Capa 3 (SOLICITADO → EN_TRANSITO)
+  /// y arranca el robot hacia la estación del pedido o envío.
+  String? _despacharDemo(PedidoDemo pedido) {
+    final SimulacionPista p = _pista!;
     // Solo el modelo local de Capa 3: en la Demo no se publica nada.
     final ResultadoCapa3 r = capa3.solicitarPedido(
       paradaId: pedido.etiquetaDestino,
+      conCarga: pedido.conCarga,
       componente: pedido.componente,
       requestId: 'demo-${pedido.numero}',
     );
@@ -1202,6 +1282,7 @@ class MqttService extends ChangeNotifier {
     final PedidoDemo? pedido = _pedidoDemo;
     if (_descartado ||
         pedido == null ||
+        pedido.esEnvio ||
         pedido.estado != EstadoPedidoDemo.pendienteAprobacion) {
       return false;
     }

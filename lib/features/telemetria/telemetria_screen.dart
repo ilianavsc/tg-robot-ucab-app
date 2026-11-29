@@ -166,6 +166,16 @@ class _TelemetriaScreenState extends State<TelemetriaScreen> {
     );
   }
 
+  /// Rol de la sesión activa (para el botón de la esquina superior); `null`
+  /// sin `SesionLocal` en el árbol.
+  RolUsuario? _rolActivo(BuildContext context) {
+    try {
+      return Provider.of<SesionLocal>(context).rol;
+    } on ProviderNotFoundException {
+      return null;
+    }
+  }
+
   /// Abre el Perfil (Operador o Administrador, según la sesión local).
   void _abrirPerfil() {
     Navigator.of(context)
@@ -195,6 +205,7 @@ class _TelemetriaScreenState extends State<TelemetriaScreen> {
           // (no requiere Modo Desarrollador). En Demo no existe.
           alAjustes: demo ? null : _abrirConexion,
           alPerfil: _abrirPerfil,
+          rol: _rolActivo(context),
           tecnico: tecnico,
         ),
         body: Center(
@@ -304,8 +315,12 @@ class CockpitAppBar extends StatelessWidget implements PreferredSizeWidget {
     required this.seccion,
     required this.alAjustes,
     this.alPerfil,
+    this.rol,
     this.tecnico = true,
   });
+
+  /// Tipo de cuenta activa: el botón de Perfil lo muestra (`Admin` / `User`).
+  final RolUsuario? rol;
 
   final MqttService servicio;
   final String seccion;
@@ -427,15 +442,84 @@ class CockpitAppBar extends StatelessWidget implements PreferredSizeWidget {
                     ],
                     if (alPerfil != null) ...<Widget>[
                       const SizedBox(width: 6),
-                      _BotonBarra(
-                        etiqueta: 'Perfil',
-                        icono: Icons.person_outline,
-                        alPulsar: alPerfil!,
-                        clave: const Key('boton-perfil'),
-                      ),
+                      BotonRolPerfil(rol: rol, alPulsar: alPerfil!),
                     ],
                   ],
                 ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Botón de la esquina superior derecha: abre el Perfil y muestra de un
+/// vistazo el **tipo de cuenta activa** — `Admin` (escudo, acento ámbar) o
+/// `User` (persona, acento cian). Alto de 44 px (target táctil).
+class BotonRolPerfil extends StatelessWidget {
+  const BotonRolPerfil({super.key, required this.rol, required this.alPulsar});
+
+  /// Rol activo; `null` muestra solo el icono genérico de Perfil.
+  final RolUsuario? rol;
+  final VoidCallback alPulsar;
+
+  @override
+  Widget build(BuildContext context) {
+    final RolUsuario? r = rol;
+    final bool admin = r == RolUsuario.administrador;
+    final Color acento = r == null
+        ? CockpitColors.onSurface
+        : (admin ? CockpitColors.warning : CockpitColors.primary);
+    final String etiqueta = r == null ? '' : (admin ? 'Admin' : 'User');
+    return Semantics(
+      button: true,
+      label: r == null ? 'Perfil' : 'Perfil · cuenta $etiqueta',
+      excludeSemantics: true,
+      child: Material(
+        color: r == null
+            ? CockpitColors.surfaceHigh
+            : acento.withValues(alpha: 0.12),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(CockpitRadius.lg),
+          side: BorderSide(
+            color: r == null
+                ? Colors.transparent
+                : acento.withValues(alpha: 0.55),
+          ),
+        ),
+        child: InkWell(
+          key: const Key('boton-perfil'),
+          borderRadius: BorderRadius.circular(CockpitRadius.lg),
+          onTap: alPulsar,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: r == null ? 0 : 10),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: <Widget>[
+                  Icon(
+                    r == null
+                        ? Icons.person_outline
+                        : (admin
+                              ? Icons.admin_panel_settings_outlined
+                              : Icons.person),
+                    key: const Key('boton-perfil-icono'),
+                    size: 20,
+                    color: acento,
+                  ),
+                  if (r != null) ...<Widget>[
+                    const SizedBox(width: 6),
+                    Text(
+                      etiqueta,
+                      key: const Key('boton-perfil-rol'),
+                      style: CockpitText.labelMd.copyWith(color: acento),
+                    ),
+                  ],
+                ],
               ),
             ),
           ),

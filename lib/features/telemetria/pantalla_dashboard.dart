@@ -15,6 +15,7 @@ import '../auth/catalogo_pistas.dart';
 import '../auth/sesion_local.dart';
 import '../conexion/acceso_operacion.dart';
 import '../conexion/tarjeta_conexion.dart';
+import '../pedidos/tarjeta_envio_demo.dart';
 import '../pedidos/tarjeta_pedido_demo.dart';
 import 'cockpit_datos.dart';
 import 'cockpit_ui.dart';
@@ -54,18 +55,25 @@ class PantallaDashboard extends StatelessWidget {
     final bool conSesion = sesion?.activa ?? false;
     // Demo con sesión: flujo de pedidos simulado Usuario ↔ Admin (sin MQTT).
     final bool pedidosDemo = conSesion && demo;
-    final bool avisoAdmin =
-        pedidosDemo &&
-        sesion!.rol == RolUsuario.administrador &&
-        servicio.pedidoDemoPendiente;
+    final bool adminActivo = sesion?.rol == RolUsuario.administrador;
+    final PedidoDemo? viajeDemo = servicio.pedidoDemo;
+    // Aviso arriba del dashboard para quien debe actuar: el Admin ante una
+    // solicitud pendiente, o el receptor ante un envío por confirmar.
+    final String? avisoDemo = !pedidosDemo || viajeDemo == null
+        ? null
+        : (adminActivo && servicio.pedidoDemoPendiente)
+        ? '1 solicitud de pedido pendiente de aprobación'
+        : (servicio.envioDemoEsperando && viajeDemo.emisorAdmin != adminActivo)
+        ? '1 envío esperando tu confirmación de recepción'
+        : null;
 
     if (!tecnico) {
       return ListView(
         key: const Key('vista-limpia'),
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
         children: <Widget>[
-          if (avisoAdmin) ...<Widget>[
-            const _AvisoPedidoPendiente(),
+          if (avisoDemo != null) ...<Widget>[
+            _AvisoPedidoPendiente(texto: avisoDemo),
             const SizedBox(height: 12),
           ],
           if (conSesion && !demo) ...<Widget>[
@@ -79,7 +87,12 @@ class PantallaDashboard extends StatelessWidget {
               const TarjetaPedidoDemo(),
               const SizedBox(height: 12),
             ],
-            if (circuitoCerrado) ...<Widget>[
+            // Demo: el Recorrido es un envío con carga y confirmación del
+            // receptor (comparte el único viaje activo con los pedidos).
+            if (pedidosDemo) ...<Widget>[
+              const TarjetaEnvioDemo(),
+              const SizedBox(height: 12),
+            ] else if (circuitoCerrado) ...<Widget>[
               _TarjetaRecorrido(servicio: servicio, pista: pistaActiva),
               const SizedBox(height: 12),
             ],
@@ -97,8 +110,8 @@ class PantallaDashboard extends StatelessWidget {
       key: const PageStorageKey<String>('dashboard'),
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 120),
       children: <Widget>[
-        if (avisoAdmin) ...<Widget>[
-          const _AvisoPedidoPendiente(),
+        if (avisoDemo != null) ...<Widget>[
+          _AvisoPedidoPendiente(texto: avisoDemo),
           const SizedBox(height: 12),
         ],
         if (sin) ...<Widget>[
@@ -114,7 +127,10 @@ class PantallaDashboard extends StatelessWidget {
             const SizedBox(height: 12),
           ],
           // En circuito cerrado (0 torres): recorrido completo; pedidos unificados en Capa 3.
-          if (circuitoCerrado) ...<Widget>[
+          if (pedidosDemo) ...<Widget>[
+            const TarjetaEnvioDemo(),
+            const SizedBox(height: 12),
+          ] else if (circuitoCerrado) ...<Widget>[
             _TarjetaRecorrido(servicio: servicio, pista: pistaActiva),
             const SizedBox(height: 12),
           ],
@@ -204,7 +220,9 @@ class _DetalleTecnico extends StatelessWidget {
 
 /// Aviso (Admin en Demo) de que hay una solicitud de pedido por atender.
 class _AvisoPedidoPendiente extends StatelessWidget {
-  const _AvisoPedidoPendiente();
+  const _AvisoPedidoPendiente({required this.texto});
+
+  final String texto;
 
   @override
   Widget build(BuildContext context) {
@@ -226,7 +244,7 @@ class _AvisoPedidoPendiente extends StatelessWidget {
           const SizedBox(width: 10),
           Expanded(
             child: Text(
-              '1 solicitud de pedido pendiente de aprobación',
+              texto,
               style: CockpitText.bodySm.copyWith(
                 color: CockpitColors.warning,
                 fontWeight: FontWeight.w600,

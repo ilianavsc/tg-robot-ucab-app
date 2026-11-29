@@ -226,23 +226,33 @@ void main() {
     });
 
     testWidgets(
-      'Iniciar recorrido (0 torres, Demo) arranca vuelta completa simulada sin entregas',
+      'Recorrido en Demo: carga obligatoria, espera al receptor y recorre 0 → 6 m sin wrap-around',
       (WidgetTester t) async {
         final _Entorno e = await _montar(t);
-        // La vuelta simulada local solo existe en Demo; en la operación real
-        // el recorrido se envía al robot por la conexión establecida.
+        // En la Demo el Recorrido es un envío por la Pista C: se elige la
+        // carga, el robot espera la confirmación del receptor (el otro rol) y
+        // solo entonces recorre la pista hasta la META.
         await _tocar(t, find.byKey(const Key('login-demo')));
         expect(find.byKey(const Key('nueva-solicitud')), findsNothing);
-        await _tocar(t, find.byKey(const Key('iniciar-recorrido')));
+        final Finder iniciar = find.byKey(const Key('iniciar-recorrido'));
+        await t.ensureVisible(iniciar);
+        expect(t.widget<FilledButton>(iniciar).onPressed, isNull);
+        await _tocar(t, find.byKey(const Key('envio-carga-1')));
+        await _tocar(t, iniciar);
+        expect(e.servicio.envioDemoEsperando, isTrue);
+        expect(e.servicio.pista!.posicionM, 0.0);
+        // Receptor: User (Demo)
+        e.sesion.cambiarCuentaDemo(admin: false);
+        await t.pump();
+        await _tocar(t, find.byKey(const Key('envio-confirmar')));
         expect(e.servicio.simulando, isTrue);
-        expect(e.servicio.pista!.modoVueltaCompleta, isTrue);
-        expect(e.servicio.pista!.vueltaEnCurso, isTrue);
-        // Pista C es lineal: al completar el recorrido se detiene en la META
-        // (6,0 m), sin volver a 0 m.
-        e.servicio.pista!.avanzar(40);
-        await t.pump(const Duration(milliseconds: 200));
-        expect(e.servicio.pista!.vueltaCompletada, isTrue);
         expect(e.servicio.pista!.lineal, isTrue);
+        for (int i = 0; i < 30 && e.servicio.pedidoDemo!.estado.activo; i++) {
+          e.servicio.debugEmitirPasoDemo();
+        }
+        await t.pump(const Duration(milliseconds: 200));
+        // Pista C es lineal: se detiene en la META (6,0 m), sin volver a 0 m.
+        expect(e.servicio.pedidoDemo!.estado.etiqueta, 'Entregado');
         expect(e.servicio.pista!.posicionM, closeTo(6.0, 0.05));
         expect(t.takeException(), isNull);
         await _cerrar(t, e);

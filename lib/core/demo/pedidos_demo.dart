@@ -5,9 +5,16 @@
 /// Admin, que en la Demo se representa en la propia app y nunca viaja al broker.
 enum EstadoPedidoDemo {
   pendienteAprobacion('Pendiente de aprobación'),
+
+  /// Envío creado: el robot espera en el origen a que el receptor (el otro
+  /// rol) confirme la recepción antes de arrancar.
+  esperandoReceptor('Esperando confirmación del receptor'),
   enCamino('En camino'),
   entregado('Entregado'),
   rechazado('Rechazado'),
+
+  /// El receptor no aceptó el envío.
+  cancelado('Cancelado'),
 
   /// Una alerta de seguridad (MPU-6050) detuvo el viaje en curso.
   canceladoSeguridad('Cancelado por seguridad');
@@ -18,8 +25,41 @@ enum EstadoPedidoDemo {
   final String etiqueta;
 
   /// `true` mientras el pedido ocupa el flujo (no se puede crear otro).
-  bool get activo => this == pendienteAprobacion || this == enCamino;
+  bool get activo =>
+      this == pendienteAprobacion || this == esperandoReceptor || this == enCamino;
 }
+
+/// Tipo de viaje simulado de la Demo. Solo hay **uno** activo a la vez.
+enum TipoPedidoDemo {
+  /// El User pide componentes y el Admin aprueba y despacha.
+  solicitud,
+
+  /// Un rol envía una carga por la Pista C y el otro rol (receptor) confirma
+  /// la recepción antes de que el robot arranque.
+  envio,
+}
+
+/// Carga de un envío por la Pista C (tarjeta **RECORRIDO** de la Demo).
+class CargaEnvioDemo {
+  const CargaEnvioDemo(this.nombre, this.detalle, {this.conCarga = true});
+
+  final String nombre;
+  final String detalle;
+
+  /// `false` para el viaje vacío (posicionamiento).
+  final bool conCarga;
+}
+
+/// Opciones de carga: viaje vacío + 3 cargas básicas del laboratorio.
+const List<CargaEnvioDemo> cargasEnvioDemo = <CargaEnvioDemo>[
+  CargaEnvioDemo('Sin carga', 'Viaje vacío / posicionamiento', conCarga: false),
+  CargaEnvioDemo(
+    'Componentes electrónicos',
+    'Resistencias, sensores y módulos',
+  ),
+  CargaEnvioDemo('Cables / Protoboard', 'Jumpers, cables y protoboards'),
+  CargaEnvioDemo('Herramientas / Multímetro', 'Multímetro y herramientas'),
+];
 
 /// Componentes / kits de selección rápida para la Demo.
 const List<String> componentesDemo = <String>[
@@ -48,10 +88,25 @@ class PedidoDemo {
     required this.etiquetaDestino,
     required this.solicitante,
     required this.estado,
+    this.tipo = TipoPedidoDemo.solicitud,
+    this.emisorAdmin = false,
+    this.conCarga = true,
   });
+
+  /// Solicitud de pedido (User → Admin) o envío con confirmación del receptor.
+  final TipoPedidoDemo tipo;
+
+  /// `true` si lo creó la cuenta Admin (Demo); el receptor es el otro rol.
+  final bool emisorAdmin;
+
+  /// `false` en un envío **Sin carga**.
+  final bool conCarga;
+
+  bool get esEnvio => tipo == TipoPedidoDemo.envio;
 
   /// Número correlativo dentro de la sesión Demo (`#1`, `#2`, ...).
   final int numero;
+  /// Componente pedido o, en un envío, la carga elegida.
   final String componente;
 
   /// Estación de destino (1-based): en la Pista C, 1 = PC1 (2 m),
@@ -64,7 +119,7 @@ class PedidoDemo {
   /// Texto de la estación de destino (`Estación 2 · PC2 (4,0 m)`).
   final String etiquetaDestino;
 
-  /// Nombre de quien lo pidió (`User (Demo)`).
+  /// Nombre de quien lo pidió o envió (`User (Demo)`, `Admin (Demo)`).
   final String solicitante;
   final EstadoPedidoDemo estado;
 
@@ -76,5 +131,14 @@ class PedidoDemo {
     etiquetaDestino: etiquetaDestino,
     solicitante: solicitante,
     estado: nuevo,
+    tipo: tipo,
+    emisorAdmin: emisorAdmin,
+    conCarga: conCarga,
   );
+}
+
+/// Nombres de las cuentas de la Demo (iguales a los de `SesionLocal`).
+abstract final class SesionDemoNombres {
+  static const String admin = 'Admin (Demo)';
+  static const String user = 'User (Demo)';
 }

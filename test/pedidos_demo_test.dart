@@ -92,11 +92,24 @@ Future<void> _tocar(WidgetTester t, Finder f) async {
   await t.pump(const Duration(milliseconds: 300));
 }
 
-String _estado(WidgetTester t) {
-  final Finder pill = find.descendant(
-    of: find.byKey(const Key('pedido-demo-estado')),
-    matching: find.byType(Text),
-  );
+Future<String> _estado(WidgetTester t, {String prefijo = 'pedido-demo'}) async {
+  final Finder clave = find.byKey(Key('$prefijo-estado'));
+  for (final double delta in <double>[-250, 250]) {
+    if (clave.evaluate().isNotEmpty) break;
+    try {
+      await t.scrollUntilVisible(
+        clave,
+        delta,
+        scrollable: find.byType(Scrollable).first,
+        maxScrolls: 20,
+      );
+    } on StateError {
+      // sigue con el otro sentido
+    } on TestFailure {
+      // sigue con el otro sentido
+    }
+  }
+  final Finder pill = find.descendant(of: clave, matching: find.byType(Text));
   return t.widget<Text>(pill.first).data!;
 }
 
@@ -299,7 +312,7 @@ void main() {
         expect(s.pedidoDemo!.estacion, 2);
         expect(s.pedidoDemo!.destinoM, 4.0);
         expect(s.pedidoDemo!.solicitante, 'User (Demo)');
-        expect(_estado(t), 'PENDIENTE DE APROBACIÓN');
+        expect(await _estado(t), 'PENDIENTE DE APROBACIÓN');
         expect(
           find.byKey(const Key('pedido-demo-aviso-admin')),
           findsOneWidget,
@@ -311,7 +324,7 @@ void main() {
         await _tocar(t, find.byKey(const Key('pedido-demo-cambiar-admin')));
         expect(e.sesion.rol, RolUsuario.administrador);
         expect(s.pedidoDemo!.numero, 1);
-        expect(_estado(t), 'PENDIENTE DE APROBACIÓN');
+        expect(await _estado(t), 'PENDIENTE DE APROBACIÓN');
         expect(find.byKey(const Key('pedido-demo-badge')), findsOneWidget);
         await t.scrollUntilVisible(
           find.byKey(const Key('pedido-demo-aviso-pendiente')),
@@ -336,19 +349,20 @@ void main() {
 
         // 3) Aprobar y despachar → En camino, el robot avanza en vivo
         await _tocar(t, find.byKey(const Key('pedido-demo-aprobar')));
-        expect(_estado(t), 'EN CAMINO');
+        expect(await _estado(t), 'EN CAMINO');
         expect(find.byKey(const Key('pedido-demo-badge')), findsNothing);
         expect(find.byKey(const Key('pedido-demo-progreso')), findsOneWidget);
         s.debugEmitirPasoDemo();
         await t.pump(const Duration(milliseconds: 50));
         expect(s.pista!.posicionM, greaterThan(0));
-        // El recorrido libre no puede pisar el viaje del pedido
-        expect(
-          t
-              .widget<FilledButton>(find.byKey(const Key('iniciar-recorrido')))
-              .onPressed,
-          isNull,
+        // Un único viaje activo: el Recorrido (envíos) queda bloqueado
+        await t.scrollUntilVisible(
+          find.byKey(const Key('envio-ocupado')),
+          250,
+          scrollable: find.byType(Scrollable).first,
         );
+        expect(find.byKey(const Key('envio-ocupado')), findsOneWidget);
+        expect(find.byKey(const Key('iniciar-recorrido')), findsNothing);
         expect(
           t.widget<Text>(find.byKey(const Key('pedido-demo-avance'))).data,
           contains('de 4,0 m'),
@@ -357,16 +371,16 @@ void main() {
         // El User también ve el estado en vivo
         e.sesion.cambiarCuentaDemo(admin: false);
         await t.pump();
-        expect(_estado(t), 'EN CAMINO');
+        expect(await _estado(t), 'EN CAMINO');
         await _avanzarHasta(t, s, EstadoPedidoDemo.entregado);
-        expect(_estado(t), 'ENTREGADO');
+        expect(await _estado(t), 'ENTREGADO');
         expect(s.pista!.posicionM, closeTo(4.0, 0.05));
         expect(find.byKey(const Key('pedido-demo-nuevo')), findsOneWidget);
         expect(find.byKey(const Key('pedido-demo-reiniciar')), findsOneWidget);
         // ... y el Admin también
         e.sesion.cambiarCuentaDemo(admin: true);
         await t.pump();
-        expect(_estado(t), 'ENTREGADO');
+        expect(await _estado(t), 'ENTREGADO');
         expect(t.takeException(), isNull);
 
         // 4) Nuevo pedido
@@ -395,7 +409,7 @@ void main() {
       expect(s.pedidoDemo!.destinoM, 6.0);
       await _tocar(t, find.byKey(const Key('pedido-demo-cambiar-admin')));
       await _tocar(t, find.byKey(const Key('pedido-demo-rechazar')));
-      expect(_estado(t), 'RECHAZADO');
+      expect(await _estado(t), 'RECHAZADO');
       expect(s.capa3.estadoPedido, EstadoPedidoOperacional.sinPedido);
       // Reiniciar la Demo limpiamente
       await _tocar(t, find.byKey(const Key('pedido-demo-reiniciar')));

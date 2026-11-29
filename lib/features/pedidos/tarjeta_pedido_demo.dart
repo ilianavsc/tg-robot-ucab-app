@@ -11,9 +11,11 @@ import '../telemetria/cockpit_ui.dart';
 /// Color del estado de un pedido simulado.
 Color colorEstadoPedidoDemo(EstadoPedidoDemo e) => switch (e) {
   EstadoPedidoDemo.pendienteAprobacion => CockpitColors.warning,
+  EstadoPedidoDemo.esperandoReceptor => CockpitColors.warning,
   EstadoPedidoDemo.enCamino => CockpitColors.primary,
   EstadoPedidoDemo.entregado => CockpitColors.ok,
   EstadoPedidoDemo.rechazado => CockpitColors.error,
+  EstadoPedidoDemo.cancelado => CockpitColors.error,
   EstadoPedidoDemo.canceladoSeguridad => CockpitColors.hazard,
 };
 
@@ -61,7 +63,14 @@ class _TarjetaPedidoDemoState extends State<TarjetaPedidoDemo> {
     final MqttService s = context.watch<MqttService>();
     final SesionLocal sesion = context.watch<SesionLocal>();
     final bool admin = sesion.rol == RolUsuario.administrador;
-    final PedidoDemo? pedido = s.pedidoDemo;
+    final PedidoDemo? actual = s.pedidoDemo;
+    // Un único viaje activo: si es un envío (tarjeta RECORRIDO), aquí solo se
+    // informa; un envío terminado no bloquea nuevas solicitudes.
+    final bool envioActivo =
+        actual != null && actual.esEnvio && actual.estado.activo;
+    final PedidoDemo? pedido = actual != null && !actual.esEnvio
+        ? actual
+        : null;
     final bool pendiente = s.pedidoDemoPendiente;
 
     return CockpitCard(
@@ -88,10 +97,19 @@ class _TarjetaPedidoDemoState extends State<TarjetaPedidoDemo> {
                   ),
           ),
           const SizedBox(height: 10),
-          if (pedido == null)
+          if (envioActivo)
+            Text(
+              'Hay un envío en curso en Recorrido. Las solicitudes se '
+              'habilitan al terminarlo.',
+              key: const Key('pedido-demo-ocupado'),
+              style: CockpitText.bodySm.copyWith(
+                color: CockpitColors.onSurfaceVariant,
+              ),
+            )
+          else if (pedido == null)
             admin ? _sinSolicitudesAdmin() : _formulario(s, sesion)
           else ...<Widget>[
-            _resumen(s, pedido),
+            ResumenViajeDemo(servicio: s, pedido: pedido),
             const SizedBox(height: 12),
             ..._acciones(s, sesion, pedido, admin),
           ],
@@ -187,77 +205,6 @@ class _TarjetaPedidoDemoState extends State<TarjetaPedidoDemo> {
     ),
   );
 
-  Widget _resumen(MqttService s, PedidoDemo pedido) {
-    final Color color = colorEstadoPedidoDemo(pedido.estado);
-    final SimulacionPista? p = s.pista;
-    final double destinoM = pedido.destinoM;
-    final double progreso = switch (pedido.estado) {
-      EstadoPedidoDemo.entregado => 1.0,
-      EstadoPedidoDemo.enCamino when p != null && destinoM > 0 =>
-        (p.posicionM / destinoM).clamp(0.0, 1.0),
-      _ => 0.0,
-    };
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: CockpitColors.surfaceContainer,
-        borderRadius: BorderRadius.circular(CockpitRadius.md),
-        border: Border.all(color: color.withValues(alpha: 0.45)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: Text(
-                  'Pedido #${pedido.numero} · ${pedido.componente}',
-                  style: CockpitText.bodyMd.copyWith(
-                    color: CockpitColors.onSurface,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              StatusPill(
-                key: const Key('pedido-demo-estado'),
-                texto: pedido.estado.etiqueta.toUpperCase(),
-                color: color,
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'Destino: ${pedido.etiquetaDestino} · '
-            'por ${pedido.solicitante}',
-            style: CockpitText.bodySm.copyWith(
-              color: CockpitColors.onSurfaceVariant,
-            ),
-          ),
-          if (pedido.estado == EstadoPedidoDemo.enCamino ||
-              pedido.estado == EstadoPedidoDemo.entregado) ...<Widget>[
-            const SizedBox(height: 10),
-            ProgressTrack(
-              key: const Key('pedido-demo-progreso'),
-              fraccion: progreso,
-              color: color,
-            ),
-            const SizedBox(height: 4),
-            Text(
-              pedido.estado == EstadoPedidoDemo.entregado
-                  ? 'Entregado en ${pedido.etiquetaDestino}'
-                  : 'Robot en ${(p?.posicionM ?? 0).toStringAsFixed(2).replaceAll('.', ',')} m '
-                        'de ${destinoM.toStringAsFixed(1).replaceAll('.', ',')} m '
-                        '· ${(progreso * 100).round()} %',
-              key: const Key('pedido-demo-avance'),
-              style: CockpitText.telemetrySm.copyWith(color: color),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
   List<Widget> _acciones(
     MqttService s,
     SesionLocal sesion,
@@ -320,8 +267,11 @@ class _TarjetaPedidoDemoState extends State<TarjetaPedidoDemo> {
             ),
           ),
         ];
+      case EstadoPedidoDemo.esperandoReceptor:
+        return const <Widget>[];
       case EstadoPedidoDemo.entregado:
       case EstadoPedidoDemo.rechazado:
+      case EstadoPedidoDemo.cancelado:
       case EstadoPedidoDemo.canceladoSeguridad:
         return <Widget>[
           FilledButton.icon(
@@ -345,5 +295,101 @@ class _TarjetaPedidoDemoState extends State<TarjetaPedidoDemo> {
           ),
         ];
     }
+  }
+}
+
+/// Resumen de un viaje simulado de la Demo (pedido o envío): número, carga,
+/// estado, destino y, en marcha, el progreso del robot por la Pista C.
+class ResumenViajeDemo extends StatelessWidget {
+  const ResumenViajeDemo({
+    super.key,
+    required this.servicio,
+    required this.pedido,
+    this.prefijo = 'pedido-demo',
+  });
+
+  final MqttService servicio;
+  final PedidoDemo pedido;
+
+  /// Prefijo de las claves (`pedido-demo` o `envio`).
+  final String prefijo;
+
+  @override
+  Widget build(BuildContext context) {
+    final MqttService s = servicio;
+    final Color color = colorEstadoPedidoDemo(pedido.estado);
+    final SimulacionPista? p = s.pista;
+    final double destinoM = pedido.destinoM;
+    final double progreso = switch (pedido.estado) {
+      EstadoPedidoDemo.entregado => 1.0,
+      EstadoPedidoDemo.enCamino when p != null && destinoM > 0 =>
+        (p.posicionM / destinoM).clamp(0.0, 1.0),
+      _ => 0.0,
+    };
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: CockpitColors.surfaceContainer,
+        borderRadius: BorderRadius.circular(CockpitRadius.md),
+        border: Border.all(color: color.withValues(alpha: 0.45)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  pedido.esEnvio
+                      ? 'Envío #${pedido.numero} · ${pedido.componente}'
+                      : 'Pedido #${pedido.numero} · ${pedido.componente}',
+                  style: CockpitText.bodyMd.copyWith(
+                    color: CockpitColors.onSurface,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              StatusPill(
+                key: Key('$prefijo-estado'),
+                texto: pedido.estado.etiqueta.toUpperCase(),
+                color: color,
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            pedido.esEnvio
+                ? 'Destino: ${pedido.etiquetaDestino} · envía '
+                      '${pedido.solicitante} · recibe '
+                      '${pedido.emisorAdmin ? SesionDemoNombres.user : SesionDemoNombres.admin}'
+                : 'Destino: ${pedido.etiquetaDestino} · '
+                      'por ${pedido.solicitante}',
+            style: CockpitText.bodySm.copyWith(
+              color: CockpitColors.onSurfaceVariant,
+            ),
+          ),
+          if (pedido.estado == EstadoPedidoDemo.enCamino ||
+              pedido.estado == EstadoPedidoDemo.entregado) ...<Widget>[
+            const SizedBox(height: 10),
+            ProgressTrack(
+              key: Key('$prefijo-progreso'),
+              fraccion: progreso,
+              color: color,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              pedido.estado == EstadoPedidoDemo.entregado
+                  ? 'Entregado en ${pedido.etiquetaDestino}'
+                  : 'Robot en ${(p?.posicionM ?? 0).toStringAsFixed(2).replaceAll('.', ',')} m '
+                        'de ${destinoM.toStringAsFixed(1).replaceAll('.', ',')} m '
+                        '· ${(progreso * 100).round()} %',
+              key: Key('$prefijo-avance'),
+              style: CockpitText.telemetrySm.copyWith(color: color),
+            ),
+          ],
+        ],
+      ),
+    );
   }
 }
