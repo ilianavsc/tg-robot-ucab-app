@@ -246,22 +246,61 @@ void main() {
   });
 
   group('Pista C lineal (Demo)', () {
-    test('estaciones en 0 / 3 / 6 m, iguales a los PC del catálogo', () {
-      final SimulacionPista s = SimulacionPista(
-        longitudM: largoPistaCM,
-        lineal: true,
-        puntosControlM: pistaDemoC().metricas!.puntosControlM,
-      );
-      expect(pistaDemoC().metricas!.puntosControlM, <double>[3.0, 6.0]);
-      expect(s.posiciones[DestinoPista.cuartoComponentes], 0.0);
-      expect(s.posiciones[DestinoPista.puntoControl], 3.0);
-      expect(s.posiciones[DestinoPista.laboratorio1], 6.0);
-      // Por defecto (sin PC explícitos) el largo de la Demo usa los mismos.
-      final SimulacionPista d = SimulacionPista(
-        longitudM: largoPistaCM,
-        lineal: true,
-      );
-      expect(d.posiciones[DestinoPista.laboratorio1], 6.0);
+    test(
+      '3 segmentos: estaciones 2 / 4 / 6 m, iguales a los PC del catálogo',
+      () {
+        final SimulacionPista s = SimulacionPista(
+          longitudM: largoPistaCM,
+          lineal: true,
+          puntosControlM: pistaDemoC().metricas!.puntosControlM,
+        );
+        expect(pistaDemoC().metricas!.puntosControlM, <double>[2.0, 4.0, 6.0]);
+        expect(pistaDemoC().metricas!.segmentosValidados.length, 3);
+        expect(pistaDemoC().metricas!.completa, isTrue);
+        final List<PerfilSeccion> seg = pistaDemoC().metricas!.perfilesSeccion;
+        expect(
+          <double>[for (final PerfilSeccion x in seg) x.desdeM],
+          <double>[0, 2, 4],
+        );
+        expect(
+          <double>[for (final PerfilSeccion x in seg) x.hastaM],
+          <double>[2, 4, 6],
+        );
+        expect(s.puntosControlM, <double>[2.0, 4.0, 6.0]);
+        expect(s.posiciones[DestinoPista.cuartoComponentes], 0.0);
+        expect(s.posiciones[DestinoPista.puntoControl], 2.0);
+        expect(s.posiciones[DestinoPista.laboratorio1], 6.0);
+        // Por defecto (sin PC explícitos) el largo de la Demo usa los mismos.
+        final SimulacionPista d = SimulacionPista(
+          longitudM: largoPistaCM,
+          lineal: true,
+        );
+        expect(d.posiciones[DestinoPista.laboratorio1], 6.0);
+        expect(d.puntosControlM, <double>[2.0, 4.0, 6.0]);
+      },
+    );
+
+    test('entrega en cada estación (2, 4 y 6 m) sin pasarse ni volver a 0', () {
+      for (final double destino in <double>[2.0, 4.0, 6.0]) {
+        final SimulacionPista s = SimulacionPista(
+          longitudM: largoPistaCM,
+          lineal: true,
+        );
+        s.iniciarEntrega(destino);
+        expect(s.posicionM, 0.0);
+        double previa = 0;
+        for (int i = 0; i < 40 * 20 && !s.llegoA(destino); i++) {
+          s.avanzar(0.05);
+          expect(s.posicionM, greaterThanOrEqualTo(previa - 1e-9));
+          expect(s.posicionM, lessThanOrEqualTo(destino + 0.05));
+          previa = s.posicionM;
+        }
+        expect(s.llegoA(destino), isTrue, reason: '$destino m');
+        expect(s.posicionM, closeTo(destino, 0.05));
+        // Se queda en la estación
+        s.avanzar(20);
+        expect(s.posicionM, closeTo(destino, 0.05), reason: '$destino m');
+      }
     });
 
     test('el recorrido 0 → 6 m llega a la META sin wrap-around a 0 m', () {
@@ -295,14 +334,14 @@ void main() {
     });
 
     test(
-      'en marcha autónoma recorre PC1 (3 m) y se queda en la META (6 m)',
+      'en marcha autónoma recorre PC1 (2 m) y se queda en la META (6 m)',
       () {
         final SimulacionPista s = SimulacionPista(
           longitudM: largoPistaCM,
           lineal: true,
         );
         expect(s.destino, DestinoPista.puntoControl);
-        expect(s.distanciaAlDestino, closeTo(3.0, 1e-9));
+        expect(s.distanciaAlDestino, closeTo(2.0, 1e-9));
         double previa = 0;
         for (int i = 0; i < 120 * 20; i++) {
           s.avanzar(0.05);

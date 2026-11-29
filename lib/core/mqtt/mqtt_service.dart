@@ -776,7 +776,7 @@ class MqttService extends ChangeNotifier {
   /// [longitudM] es el largo de la pista activa (canónica: 9,0 m).
   ///
   /// [lineal] y [puntosControlM] eligen el modelo de pista: lineal (sin
-  /// vuelta a 0 m, p. ej. la Pista C de 6,0 m con PC1 3,0 / PC2 6,0 m) o
+  /// vuelta a 0 m, p. ej. la Pista C de 6,0 m con PC 2,0 / 4,0 / 6,0 m) o
   /// circuito cerrado. Si [lineal] es `null`, se usa el modelo lineal solo para
   /// el largo de la pista de la Demo ([SimulacionPista.largoDemoLinealM]).
   void iniciarSimulacion({
@@ -1130,14 +1130,23 @@ class MqttService extends ChangeNotifier {
   bool get puedeSolicitarPedidoDemo =>
       _simulando && !(_pedidoDemo?.estado.activo ?? false);
 
-  /// **User (Demo):** crea una solicitud simulada. Queda **Pendiente de
-  /// aprobación** hasta que el Admin la atienda. No toca MQTT.
+  /// Estaciones de entrega de la pista de la Demo (m), en orden: en la
+  /// Pista C, 2,0 / 4,0 / 6,0 m. Vacío fuera de la Demo.
+  List<double> get estacionesPedidoDemo =>
+      _pista?.puntosControlM ?? const <double>[];
+
+  /// **User (Demo):** crea una solicitud simulada hacia la [estacion]
+  /// (1-based; por defecto la META). Queda **Pendiente de aprobación** hasta
+  /// que el Admin la atienda. No toca MQTT.
   bool solicitarPedidoDemo({
     String componente = 'Kit de laboratorio',
-    DestinoPista destino = DestinoPista.laboratorio1,
+    int? estacion,
     String solicitante = 'User (Demo)',
   }) {
     if (_descartado || !puedeSolicitarPedidoDemo) return false;
+    final List<double> estaciones = estacionesPedidoDemo;
+    if (estaciones.isEmpty) return false;
+    final int n = (estacion ?? estaciones.length).clamp(1, estaciones.length);
     // Un pedido entregado anterior se cierra en Capa 3 antes de empezar otro.
     if (capa3.estadoPedido == EstadoPedidoOperacional.entregado) {
       capa3.cerrarEntregaPedido();
@@ -1145,7 +1154,13 @@ class MqttService extends ChangeNotifier {
     _pedidoDemo = PedidoDemo(
       numero: ++_contadorPedidosDemo,
       componente: componente,
-      destino: destino,
+      estacion: n,
+      destinoM: estaciones[n - 1],
+      etiquetaDestino: etiquetaEstacionDemo(
+        n,
+        estaciones.length,
+        estaciones[n - 1],
+      ),
       solicitante: solicitante,
       estado: EstadoPedidoDemo.pendienteAprobacion,
     );
@@ -1167,7 +1182,7 @@ class MqttService extends ChangeNotifier {
     }
     // Solo el modelo local de Capa 3: en la Demo no se publica nada.
     final ResultadoCapa3 r = capa3.solicitarPedido(
-      paradaId: pedido.destino.nombre,
+      paradaId: pedido.etiquetaDestino,
       componente: pedido.componente,
       requestId: 'demo-${pedido.numero}',
     );
@@ -1176,7 +1191,7 @@ class MqttService extends ChangeNotifier {
       notifyListeners();
       return 'La ruta no está operativa (revisa las alertas de seguridad)';
     }
-    p.iniciarEntrega(pedido.destino);
+    p.iniciarEntrega(pedido.destinoM);
     _pedidoDemo = pedido.conEstado(EstadoPedidoDemo.enCamino);
     _actualizarDemo(0);
     return null;
@@ -1227,7 +1242,7 @@ class MqttService extends ChangeNotifier {
       _pedidoDemo = pedido.conEstado(EstadoPedidoDemo.canceladoSeguridad);
       return;
     }
-    if (!p.llegoA(pedido.destino)) return;
+    if (!p.llegoA(pedido.destinoM)) return;
     capa3.completarEntregaPedido();
     // Se queda en el destino (sin seguir a la siguiente estación).
     p.aplicarOrden('frenar');

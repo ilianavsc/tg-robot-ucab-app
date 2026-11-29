@@ -188,7 +188,7 @@ class MetricasPista {
 
   /// `true` si todos los segmentos quedaron validados. Las pistas escaneadas
   /// tienen 3 segmentos (`PC1`–`PC3`); la **Pista C** de la Demo es lineal con
-  /// 2 segmentos (`PC1`, `PC2 / META`).
+  /// 3 segmentos (`PC1`, `PC2`, `PC3 / META`).
   bool get completa =>
       puntosControlM.length >= 2 &&
       segmentosValidados.length == puntosControlM.length &&
@@ -327,15 +327,16 @@ class PistaLocal {
 /// Id de la pista lineal de la Demo.
 const String idPistaDemo = 'C';
 
-/// Largo de la **Pista C** de la Demo (m): lineal, 2 segmentos de 3,0 m.
+/// Largo de la **Pista C** de la Demo (m): lineal, 3 segmentos de 2,0 m.
 /// Es el mismo que usa el simulador lineal ([SimulacionPista.largoDemoLinealM]).
 const double largoPistaCM = SimulacionPista.largoDemoLinealM;
 
-/// **Pista C** · pista lineal de la Demo con **2 segmentos**
-/// (`Inicio → PC1` y `PC1 → PC2 / META`), ya configurada.
+/// **Pista C** · pista lineal de la Demo con **3 segmentos** iguales:
+/// `S1` 0 → 2 m (PC1), `S2` 2 → 4 m (PC2) y `S3` 4 → 6 m (PC3 / META),
+/// ya configurada.
 PistaLocal pistaDemoC() {
-  // PC1 = 3,0 m y PC2 / META = 6,0 m, idénticos a la simulación lineal.
-  final double mitad = SimulacionPista.puntosDemoLinealM.first;
+  // PC1 = 2,0 m, PC2 = 4,0 m y PC3 / META = 6,0 m, idénticos a la simulación.
+  const List<double> pcs = SimulacionPista.puntosDemoLinealM;
   return PistaLocal(
     id: idPistaDemo,
     nombre: 'Pista C · Lineal demo',
@@ -345,31 +346,25 @@ PistaLocal pistaDemoC() {
     estado: EstadoPista.configurada,
     metricas: MetricasPista(
       largoM: largoPistaCM,
-      puntosControlM: SimulacionPista.puntosDemoLinealM,
-      segmentosValidados: <bool>[true, true],
-      lecturasPorSegmento: <int>[3, 3],
+      puntosControlM: pcs,
+      segmentosValidados: <bool>[for (final double _ in pcs) true],
+      lecturasPorSegmento: <int>[for (final double _ in pcs) 3],
       giroTotalGrados: 0,
       perfilesSeccion: <PerfilSeccion>[
-        PerfilSeccion(
-          indice: 0,
-          nombre: 'Segmento 1 (Inicio → PC1)',
-          desdeM: 0,
-          hastaM: mitad,
-          tiempoEstimadoS: 7.3,
-          velocidadRefMs: 0.41,
-          paredFijaCm: 150.0,
-        ),
-        PerfilSeccion(
-          indice: 1,
-          nombre: 'Segmento 2 (PC1 → META)',
-          desdeM: mitad,
-          hastaM: largoPistaCM,
-          tiempoEstimadoS: 7.3,
-          velocidadRefMs: 0.41,
-          paredFijaCm: 150.0,
-        ),
+        for (int i = 0; i < pcs.length; i++)
+          PerfilSeccion(
+            indice: i,
+            nombre:
+                'Segmento S${i + 1} (${i == 0 ? 'Inicio' : 'PC$i'} → '
+                '${i == pcs.length - 1 ? 'META' : 'PC${i + 1}'})',
+            desdeM: i == 0 ? 0 : pcs[i - 1],
+            hastaM: pcs[i],
+            tiempoEstimadoS: 4.9,
+            velocidadRefMs: 0.41,
+            paredFijaCm: 150.0,
+          ),
       ],
-      firmaParedesCm: <double>[150.0, 150.0],
+      firmaParedesCm: <double>[for (final double _ in pcs) 150.0],
     ),
   );
 }
@@ -381,7 +376,7 @@ PistaLocal pistaDemoC() {
 /// por el escaneo completo y la verificación de sus 3 segmentos) y ya
 /// **seleccionada como predeterminada** (`activaId == 'A'`). Las pistas nuevas
 /// nacen en modo básico (`torresControl = 0`) y **pendientes** hasta completar
-/// su escaneo. La Demo carga la **Pista C** (lineal, 2 segmentos) con
+/// su escaneo. La Demo carga la **Pista C** (lineal, 3 segmentos) con
 /// [cargarPistaDemo] y la retira con [salirDeDemo].
 class CatalogoPistas extends ChangeNotifier {
   CatalogoPistas() {
@@ -444,7 +439,7 @@ class CatalogoPistas extends ChangeNotifier {
   /// `true` mientras la Demo tiene cargada la Pista C.
   bool get enDemo => _enDemo;
 
-  /// Carga la **Pista C** (lineal, 2 segmentos) y la deja activa. Guarda la
+  /// Carga la **Pista C** (lineal, 3 segmentos) y la deja activa. Guarda la
   /// selección previa para restaurarla con [salirDeDemo].
   PistaLocal cargarPistaDemo() {
     if (!_enDemo) {

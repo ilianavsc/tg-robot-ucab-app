@@ -74,12 +74,17 @@ class SimulacionPista {
   /// canónico de 9,0 m; la Pista A mide 8,05 m).
   ///
   /// [lineal] usa el modelo abierto; sus estaciones salen de [puntosControlM]
-  /// (por defecto PC equidistantes de 2 segmentos: `L/2` y `L`).
+  /// (por defecto 3 segmentos iguales: `L/3`, `2·L/3` y `L`).
   SimulacionPista({
     this.longitudM = largoCanonicoM,
     this.lineal = false,
     List<double>? puntosControlM,
-  }) : posiciones = lineal
+  }) : puntosControlM = List<double>.unmodifiable(
+         lineal
+             ? puntosLinealesPara(longitudM, puntosControlM)
+             : puntosControlPara(longitudM),
+       ),
+       posiciones = lineal
            ? posicionesLinealesPara(longitudM, puntosControlM)
            : posicionesPara(longitudM) {
     _tramoTotal = distanciaAlDestino;
@@ -90,8 +95,10 @@ class SimulacionPista {
   /// Largo de la pista lineal de la Demo (**Pista C**, m).
   static const double largoDemoLinealM = 6.0;
 
-  /// Puntos de control de la Pista C: PC1 a 3,0 m y PC2 / META a 6,0 m.
-  static const List<double> puntosDemoLinealM = <double>[3.0, 6.0];
+  /// Puntos de control de la Pista C: **3 segmentos** de 2,0 m
+  /// (`S1` 0→2, `S2` 2→4, `S3` 4→6): PC1 a 2,0 m, PC2 a 4,0 m y PC3 / META
+  /// a 6,0 m.
+  static const List<double> puntosDemoLinealM = <double>[2.0, 4.0, 6.0];
 
   /// `true` si [largoM] es el de la pista lineal de la Demo.
   static bool esLargoDemoLineal(double largoM) =>
@@ -107,6 +114,10 @@ class SimulacionPista {
   /// de marcha).
   final Map<DestinoPista, double> posiciones;
 
+  /// Puntos de control de la pista (m), en orden; el último es el final.
+  /// Pista C: 2,0 / 4,0 / 6,0 m.
+  final List<double> puntosControlM;
+
   /// Estaciones de un circuito de [largoM] metros: Cuarto de Componentes en la
   /// salida, Punto de Control en PC1 y Laboratorio 1 en PC3. Con 9,0 m son
   /// 0,0 / 3,0 / 7,5 m (`specs/pista_canonica.json`).
@@ -119,19 +130,29 @@ class SimulacionPista {
     };
   }
 
+  /// Puntos de control de una pista **lineal** de [largoM] metros: los dados
+  /// (si hay al menos 2), los de la Pista C para su largo o, si no, 3 segmentos
+  /// iguales (`L/3`, `2·L/3`, `L`).
+  static List<double> puntosLinealesPara(
+    double largoM, [
+    List<double>? puntosControlM,
+  ]) {
+    if (puntosControlM != null && puntosControlM.length >= 2) {
+      return puntosControlM;
+    }
+    if (esLargoDemoLineal(largoM)) return puntosDemoLinealM;
+    return <double>[largoM / 3, largoM * 2 / 3, largoM];
+  }
+
   /// Estaciones de una pista **lineal** de [largoM] metros: Cuarto en 0 m,
   /// Punto de Control en el primer PC y Laboratorio 1 en la META (último PC).
-  /// Para la Pista C (6,0 m): 0,0 / 3,0 / 6,0 m.
+  /// Para la Pista C (6,0 m): 0,0 / 2,0 / 6,0 m (PC2 a 4,0 m es una estación
+  /// intermedia a la que se llega con [iniciarEntrega]).
   static Map<DestinoPista, double> posicionesLinealesPara(
     double largoM, [
     List<double>? puntosControlM,
   ]) {
-    final List<double> pc =
-        (puntosControlM != null && puntosControlM.length >= 2)
-        ? puntosControlM
-        : (esLargoDemoLineal(largoM)
-              ? puntosDemoLinealM
-              : <double>[largoM / 2, largoM]);
+    final List<double> pc = puntosLinealesPara(largoM, puntosControlM);
     return <DestinoPista, double>{
       DestinoPista.cuartoComponentes: 0.0,
       DestinoPista.puntoControl: pc.first.clamp(0.0, largoM),
@@ -180,6 +201,7 @@ class SimulacionPista {
   DestinoPista _destino = DestinoPista.puntoControl;
   double _tramoTotal = 0;
   double _inicioTramoM = 0; // dónde empezó el tramo actual (m)
+  double? _objetivoM; // estación (m) del pedido en curso (Demo)
   double _esperaDestino = 0;
   bool _enDestino = false;
   bool _modoVueltaCompleta = false;
@@ -262,15 +284,21 @@ class SimulacionPista {
   /// En una pista lineal es la distancia directa (sin módulo): el destino
   /// puede quedar detrás y el robot retrocede hacia él.
   double get distanciaAlDestino {
-    if (lineal) return (posiciones[_destino]! - posicionM).abs();
-    final double d = _mod(posiciones[_destino]! - posicionM, longitudM);
+    if (lineal) return (_posDestino - posicionM).abs();
+    final double d = _mod(_posDestino - posicionM, longitudM);
     return d > longitudM - 0.05 ? 0 : d;
   }
 
   /// Sentido de marcha hacia el destino: `+1` adelante, `-1` atrás (solo en
   /// pista lineal; en circuito siempre adelante).
-  double get _sentidoDestino =>
-      lineal && posiciones[_destino]! < posicionM ? -1.0 : 1.0;
+  double get _sentidoDestino => lineal && _posDestino < posicionM ? -1.0 : 1.0;
+
+  /// Posición del destino actual (m): la estación del pedido en curso, si hay,
+  /// o la del destino de la misión.
+  double get _posDestino => _objetivoM ?? posiciones[_destino]!;
+
+  /// Estación (m) del pedido en curso de la Demo, o `null`.
+  double? get objetivoM => _objetivoM;
 
   /// Inicio del tramo actual como fracción del circuito: lo que queda entre
   /// este punto y el robot es el tramo ya recorrido (se atenúa en el mapa).
@@ -370,6 +398,7 @@ class SimulacionPista {
 
   /// Cambia el destino. Si ya estaba en marcha autónoma, sigue hacia el nuevo.
   void elegirDestino(DestinoPista d) {
+    _objetivoM = null;
     _modoVueltaCompleta = false;
     _vueltaCompletada = false;
     _destino = d;
@@ -383,6 +412,7 @@ class SimulacionPista {
   /// Inicia una vuelta completa en circuito cerrado desde el inicio (0,0 m)
   /// hasta regresar al punto de partida, deteniéndose al cerrar el lazo.
   void iniciarVueltaCompleta() {
+    _objetivoM = null;
     _modoVueltaCompleta = true;
     _vueltaCompletada = false;
     _autonomo = true;
@@ -410,9 +440,13 @@ class SimulacionPista {
   }
 
   /// **Despacho de un pedido (Demo):** el robot se carga en el Cuarto de
-  /// Componentes (0,0 m) y sale en marcha autónoma hacia [destino], con el
-  /// camino despejado durante el viaje.
-  void iniciarEntrega(DestinoPista destino) {
+  /// Componentes (0,0 m) y sale en marcha autónoma hacia la estación de
+  /// [destinoM] metros (p. ej. 2, 4 o 6 m en la Pista C), con el camino
+  /// despejado durante el viaje. Al llegar se queda en la estación.
+  void iniciarEntrega(double destinoM) {
+    final double objetivo = lineal
+        ? destinoM.clamp(0.0, longitudM)
+        : _mod(destinoM, longitudM);
     _modoVueltaCompleta = false;
     _vueltaCompletada = false;
     _autonomo = true;
@@ -431,15 +465,28 @@ class SimulacionPista {
     _v = 0;
     _vIzq = 0;
     _vDer = 0;
-    _destino = destino;
+    _objetivoM = objetivo;
+    // Etiqueta de misión: la META es el Laboratorio 1; el resto, control.
+    _destino = (objetivo - puntosControlM.last).abs() < 1e-6
+        ? DestinoPista.laboratorio1
+        : DestinoPista.puntoControl;
     _inicioTramoM = 0;
     _tramoTotal = distanciaAlDestino;
-    _registrar('Despacho: sale del Cuarto de Componentes hacia ${destino.nombre}');
+    _registrar(
+      'Despacho: sale del Cuarto de Componentes hacia la estación de '
+      '${objetivo.toStringAsFixed(1)} m',
+    );
   }
 
-  /// `true` si el robot está detenido en [destino] (llegada confirmada).
-  bool llegoA(DestinoPista destino) =>
-      _destino == destino && _enDestino && !_modoVueltaCompleta;
+  /// `true` si el robot está detenido en la estación de [destinoM] metros del
+  /// pedido en curso (llegada confirmada).
+  bool llegoA(double destinoM) {
+    final double? o = _objetivoM;
+    return o != null &&
+        (o - destinoM).abs() < 1e-6 &&
+        _enDestino &&
+        !_modoVueltaCompleta;
+  }
 
   // ---------------------------------------------------------- simulación
 
@@ -578,6 +625,8 @@ class SimulacionPista {
       // Pista lineal: la META es el final; el robot se queda allí (sin vuelta
       // a 0 m) hasta que se elija otro destino.
       if (lineal && _destino == DestinoPista.laboratorio1) return;
+      // Entrega de un pedido: se queda en la estación.
+      if (_objetivoM != null) return;
       _esperaDestino -= dt;
       if (_esperaDestino <= 0) {
         // Demo continuo: tras esperar, pasa a la siguiente estación.

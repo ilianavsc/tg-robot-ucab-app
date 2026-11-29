@@ -17,13 +17,6 @@ Color colorEstadoPedidoDemo(EstadoPedidoDemo e) => switch (e) {
   EstadoPedidoDemo.canceladoSeguridad => CockpitColors.hazard,
 };
 
-/// Etiqueta corta del destino en la Pista C.
-String destinoPedidoDemo(DestinoPista d) => switch (d) {
-  DestinoPista.puntoControl => 'Punto de Control · PC1 (3,0 m)',
-  DestinoPista.laboratorio1 => 'Laboratorio 1 · META (6,0 m)',
-  DestinoPista.cuartoComponentes => 'Cuarto de Componentes (0,0 m)',
-};
-
 /// **Solicitud de pedido simulada (solo Modo Demo).**
 ///
 /// * **User (Demo):** elige componente/kit y destino (o usa el pedido rápido)
@@ -44,13 +37,15 @@ class TarjetaPedidoDemo extends StatefulWidget {
 
 class _TarjetaPedidoDemoState extends State<TarjetaPedidoDemo> {
   String _componente = componentesDemo.first;
-  DestinoPista _destino = DestinoPista.laboratorio1;
+
+  /// Estación elegida (1-based); `null` = la META (última).
+  int? _estacion;
   String? _aviso;
 
   void _solicitar(MqttService s, SesionLocal sesion, {bool rapido = false}) {
     final bool ok = s.solicitarPedidoDemo(
       componente: rapido ? componentesDemo.first : _componente,
-      destino: rapido ? DestinoPista.laboratorio1 : _destino,
+      estacion: rapido ? null : _estacion,
       solicitante: sesion.nombre.isEmpty ? 'User (Demo)' : sesion.nombre,
     );
     setState(() => _aviso = ok ? null : 'Ya hay un pedido en curso.');
@@ -122,6 +117,11 @@ class _TarjetaPedidoDemoState extends State<TarjetaPedidoDemo> {
 
   Widget _formulario(MqttService s, SesionLocal sesion) {
     final bool puede = s.puedeSolicitarPedidoDemo;
+    final List<double> estaciones = s.estacionesPedidoDemo;
+    final int elegida = (_estacion ?? estaciones.length).clamp(
+      1,
+      estaciones.isEmpty ? 1 : estaciones.length,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
@@ -147,13 +147,15 @@ class _TarjetaPedidoDemoState extends State<TarjetaPedidoDemo> {
           spacing: 8,
           runSpacing: 4,
           children: <Widget>[
-            for (final DestinoPista d in destinosPedidoDemo)
+            for (int n = 1; n <= estaciones.length; n++)
               ChoiceChip(
-                key: Key('pedido-demo-destino-${d.name}'),
-                label: Text(destinoPedidoDemo(d)),
-                selected: _destino == d,
+                key: Key('pedido-demo-estacion-$n'),
+                label: Text(
+                  etiquetaEstacionDemo(n, estaciones.length, estaciones[n - 1]),
+                ),
+                selected: elegida == n,
                 materialTapTargetSize: MaterialTapTargetSize.padded,
-                onSelected: (_) => setState(() => _destino = d),
+                onSelected: (_) => setState(() => _estacion = n),
               ),
           ],
         ),
@@ -169,7 +171,7 @@ class _TarjetaPedidoDemoState extends State<TarjetaPedidoDemo> {
           key: const Key('pedido-demo-rapido'),
           onPressed: puede ? () => _solicitar(s, sesion, rapido: true) : null,
           icon: const Icon(Icons.bolt, size: 18),
-          label: const Text('Pedido rápido · Kit a Laboratorio 1'),
+          label: const Text('Pedido rápido · Kit a la META'),
         ),
       ],
     );
@@ -188,7 +190,7 @@ class _TarjetaPedidoDemoState extends State<TarjetaPedidoDemo> {
   Widget _resumen(MqttService s, PedidoDemo pedido) {
     final Color color = colorEstadoPedidoDemo(pedido.estado);
     final SimulacionPista? p = s.pista;
-    final double destinoM = p?.posiciones[pedido.destino] ?? 0;
+    final double destinoM = pedido.destinoM;
     final double progreso = switch (pedido.estado) {
       EstadoPedidoDemo.entregado => 1.0,
       EstadoPedidoDemo.enCamino when p != null && destinoM > 0 =>
@@ -226,7 +228,7 @@ class _TarjetaPedidoDemoState extends State<TarjetaPedidoDemo> {
           ),
           const SizedBox(height: 4),
           Text(
-            'Destino: ${destinoPedidoDemo(pedido.destino)} · '
+            'Destino: ${pedido.etiquetaDestino} · '
             'por ${pedido.solicitante}',
             style: CockpitText.bodySm.copyWith(
               color: CockpitColors.onSurfaceVariant,
@@ -243,7 +245,7 @@ class _TarjetaPedidoDemoState extends State<TarjetaPedidoDemo> {
             const SizedBox(height: 4),
             Text(
               pedido.estado == EstadoPedidoDemo.entregado
-                  ? 'Entregado en ${destinoPedidoDemo(pedido.destino)}'
+                  ? 'Entregado en ${pedido.etiquetaDestino}'
                   : 'Robot en ${(p?.posicionM ?? 0).toStringAsFixed(2).replaceAll('.', ',')} m '
                         'de ${destinoM.toStringAsFixed(1).replaceAll('.', ',')} m '
                         '· ${(progreso * 100).round()} %',

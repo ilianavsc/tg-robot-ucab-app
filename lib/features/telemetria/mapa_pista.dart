@@ -822,7 +822,7 @@ class TarjetaMapaPista extends StatelessWidget {
     final bool demo = sim != null;
     final double largo =
         sim?.longitudM ?? e?.largoM ?? activa?.longitudM ?? largoCanonicoM;
-    // En Modo Demo la pista activa es siempre lineal (Pista C: INICIO → PC1 → PC2 / META).
+    // En Modo Demo la pista activa es siempre lineal (Pista C: INICIO → PC1 → PC2 → PC3 / META).
     final TipoGeometriaPista geometria = demo
         ? TipoGeometriaPista.lineal
         : (activa?.geometria ?? TipoGeometriaPista.circuitoCerrado);
@@ -834,7 +834,7 @@ class TarjetaMapaPista extends StatelessWidget {
         (activa != null &&
             (activa.esLineal ||
                 (activa.id != 'A' && activa.esCircuitoCerrado)));
-    // En Demo con la Pista C (lineal, 2 segmentos) se usan sus 2 puntos de
+    // En Demo con la Pista C (lineal, 3 segmentos) se usan sus 3 puntos de
     // control; sin pista lineal cargada, los tercios equitativos.
     final List<double>? pcsDemo =
         (activa != null &&

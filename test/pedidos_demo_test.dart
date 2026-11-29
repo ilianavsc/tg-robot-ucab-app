@@ -172,14 +172,26 @@ void main() {
       expect(s.puedeSolicitarPedidoDemo, isTrue);
       expect(s.descartarPedidoDemo(), isTrue);
       expect(s.capa3.estadoPedido, EstadoPedidoOperacional.sinPedido);
-      expect(s.solicitarPedidoDemo(destino: DestinoPista.puntoControl), isTrue);
+      expect(s.solicitarPedidoDemo(estacion: 1), isTrue);
+      expect(s.pedidoDemo!.destinoM, 2.0);
       expect(s.pedidoDemo!.numero, 2);
       expect(s.aprobarPedidoDemo(), isNull);
       for (int i = 0; i < 30 && s.pedidoDemo!.estado.activo; i++) {
         s.debugEmitirPasoDemo();
       }
       expect(s.pedidoDemo!.estado, EstadoPedidoDemo.entregado);
-      expect(s.pista!.posicionM, closeTo(3.0, 0.05));
+      expect(s.pista!.posicionM, closeTo(2.0, 0.05));
+      // Estación intermedia (PC2, 4 m)
+      expect(s.descartarPedidoDemo(), isTrue);
+      expect(s.solicitarPedidoDemo(estacion: 2), isTrue);
+      expect(s.pedidoDemo!.etiquetaDestino, 'Estación 2 · PC2 (4,0 m)');
+      expect(s.aprobarPedidoDemo(), isNull);
+      expect(s.pista!.posicionM, 0.0, reason: 'sale del Cuarto (0 m)');
+      for (int i = 0; i < 30 && s.pedidoDemo!.estado.activo; i++) {
+        s.debugEmitirPasoDemo();
+      }
+      expect(s.pedidoDemo!.estado, EstadoPedidoDemo.entregado);
+      expect(s.pista!.posicionM, closeTo(4.0, 0.05));
       _sinMqtt(s);
       s.detenerSimulacion();
       s.dispose();
@@ -268,10 +280,11 @@ void main() {
         expect(find.text('SOLICITAR PEDIDO'), findsOneWidget);
         expect(find.byKey(const Key('capa3-solicitar-pedido')), findsNothing);
         await _tocar(t, find.byKey(const Key('pedido-demo-componente-1')));
-        await _tocar(
-          t,
-          find.byKey(const Key('pedido-demo-destino-laboratorio1')),
-        );
+        // Las 3 estaciones de la Pista C (2, 4 y 6 m)
+        expect(find.text('Estación 1 · PC1 (2,0 m)'), findsOneWidget);
+        expect(find.text('Estación 2 · PC2 (4,0 m)'), findsOneWidget);
+        expect(find.text('META · PC3 (6,0 m)'), findsOneWidget);
+        await _tocar(t, find.byKey(const Key('pedido-demo-estacion-2')));
         for (final String k in <String>[
           'pedido-demo-solicitar',
           'pedido-demo-rapido',
@@ -283,6 +296,8 @@ void main() {
         }
         await _tocar(t, find.byKey(const Key('pedido-demo-solicitar')));
         expect(s.pedidoDemo!.componente, componentesDemo[1]);
+        expect(s.pedidoDemo!.estacion, 2);
+        expect(s.pedidoDemo!.destinoM, 4.0);
         expect(s.pedidoDemo!.solicitante, 'User (Demo)');
         expect(_estado(t), 'PENDIENTE DE APROBACIÓN');
         expect(
@@ -336,7 +351,7 @@ void main() {
         );
         expect(
           t.widget<Text>(find.byKey(const Key('pedido-demo-avance'))).data,
-          contains('de 6,0 m'),
+          contains('de 4,0 m'),
         );
 
         // El User también ve el estado en vivo
@@ -345,6 +360,7 @@ void main() {
         expect(_estado(t), 'EN CAMINO');
         await _avanzarHasta(t, s, EstadoPedidoDemo.entregado);
         expect(_estado(t), 'ENTREGADO');
+        expect(s.pista!.posicionM, closeTo(4.0, 0.05));
         expect(find.byKey(const Key('pedido-demo-nuevo')), findsOneWidget);
         expect(find.byKey(const Key('pedido-demo-reiniciar')), findsOneWidget);
         // ... y el Admin también
@@ -375,7 +391,8 @@ void main() {
       e.sesion.cambiarCuentaDemo(admin: false);
       await t.pump();
       await _tocar(t, find.byKey(const Key('pedido-demo-rapido')));
-      expect(s.pedidoDemo!.destino, DestinoPista.laboratorio1);
+      expect(s.pedidoDemo!.estacion, 3);
+      expect(s.pedidoDemo!.destinoM, 6.0);
       await _tocar(t, find.byKey(const Key('pedido-demo-cambiar-admin')));
       await _tocar(t, find.byKey(const Key('pedido-demo-rechazar')));
       expect(_estado(t), 'RECHAZADO');

@@ -1,5 +1,3 @@
-import 'simulacion_pista.dart';
-
 /// Estado de una solicitud de pedido **simulada** (solo Modo Demo).
 ///
 /// Es una capa de presentación encima de la Máquina de Pedidos de Capa 3
@@ -31,19 +29,23 @@ const List<String> componentesDemo = <String>[
   'Kit Arduino',
 ];
 
-/// Destinos de entrega posibles en la Pista C (no tiene sentido entregar en el
-/// Cuarto de Componentes, que es el origen).
-const List<DestinoPista> destinosPedidoDemo = <DestinoPista>[
-  DestinoPista.puntoControl,
-  DestinoPista.laboratorio1,
-];
+/// Etiqueta de la estación [numero] (1-based) de [total] a [metros] m de la
+/// Pista C: `Estación 1 · PC1 (2,0 m)`, ..., `META · PC3 (6,0 m)`.
+String etiquetaEstacionDemo(int numero, int total, double metros) {
+  final String m = metros.toStringAsFixed(1).replaceAll('.', ',');
+  return numero >= total
+      ? 'META · PC$numero ($m m)'
+      : 'Estación $numero · PC$numero ($m m)';
+}
 
 /// Solicitud de pedido simulada (solo Modo Demo, en memoria).
 class PedidoDemo {
   const PedidoDemo({
     required this.numero,
     required this.componente,
-    required this.destino,
+    required this.estacion,
+    required this.destinoM,
+    required this.etiquetaDestino,
     required this.solicitante,
     required this.estado,
   });
@@ -51,7 +53,16 @@ class PedidoDemo {
   /// Número correlativo dentro de la sesión Demo (`#1`, `#2`, ...).
   final int numero;
   final String componente;
-  final DestinoPista destino;
+
+  /// Estación de destino (1-based): en la Pista C, 1 = PC1 (2 m),
+  /// 2 = PC2 (4 m) y 3 = PC3 / META (6 m).
+  final int estacion;
+
+  /// Posición de la estación de destino sobre la pista (m).
+  final double destinoM;
+
+  /// Texto de la estación de destino (`Estación 2 · PC2 (4,0 m)`).
+  final String etiquetaDestino;
 
   /// Nombre de quien lo pidió (`User (Demo)`).
   final String solicitante;
@@ -60,7 +71,9 @@ class PedidoDemo {
   PedidoDemo conEstado(EstadoPedidoDemo nuevo) => PedidoDemo(
     numero: numero,
     componente: componente,
-    destino: destino,
+    estacion: estacion,
+    destinoM: destinoM,
+    etiquetaDestino: etiquetaDestino,
     solicitante: solicitante,
     estado: nuevo,
   );

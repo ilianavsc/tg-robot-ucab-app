@@ -202,7 +202,7 @@ void main() {
 
   group('3 · Modo Demo', () {
     testWidgets(
-      'carga Admin + Pista C lineal de 2 segmentos y no muestra nada de Conexión',
+      'carga Admin + Pista C lineal de 3 segmentos y no muestra nada de Conexión',
       (WidgetTester t) async {
         final _Entorno e = await _montar(t);
         await _tocar(t, find.byKey(const Key('login-demo')));
@@ -212,10 +212,10 @@ void main() {
         final PistaLocal c = e.catalogo.activa!;
         expect(c.id, 'C');
         expect(c.esLineal, isTrue);
-        expect(c.metricas!.puntosControlM, <double>[3.0, 6.0]);
-        expect(c.metricas!.segmentosValidados.length, 2);
+        expect(c.metricas!.puntosControlM, <double>[2.0, 4.0, 6.0]);
+        expect(c.metricas!.segmentosValidados.length, 3);
         expect(c.metricas!.completa, isTrue);
-        // Mini-mapa encendido con trazado lineal y 2 segmentos
+        // Mini-mapa encendido con trazado lineal y 3 segmentos
         expect(find.byKey(const Key('mapa-apagado')), findsNothing);
         final PintorPista pintor =
             t
@@ -225,10 +225,10 @@ void main() {
                     .painter!
                 as PintorPista;
         expect(pintor.trazado!.cerrada, isFalse);
-        expect(pintor.puntosControlM, <double>[3.0, 6.0]);
+        expect(pintor.puntosControlM, <double>[2.0, 4.0, 6.0]);
         expect(
           t.widget<Text>(find.byKey(const Key('mapa-estaciones'))).data,
-          'Inicio 0,0 · PC1 3,0 · PC2 6,0 m',
+          'Inicio 0,0 · PC1 2,0 · PC2 4,0 · PC3 6,0 m',
         );
         expect(find.textContaining('Pista C'), findsWidgets);
         // Nada de Conexión

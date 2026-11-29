@@ -168,7 +168,7 @@ class _PantallaLoginState extends State<PantallaLogin> {
   }
 
   /// **Demo** directa (sin credenciales ni conexión): entra como
-  /// `Admin (Demo)`, carga la **Pista C** (lineal, 2 segmentos) y arranca la
+  /// `Admin (Demo)`, carga la **Pista C** (lineal, 3 segmentos) y arranca la
   /// telemetría simulada de `MqttService` (sin red ni robot).
   void _entrarDemo() {
     final PistaLocal pistaC = _catalogo(
